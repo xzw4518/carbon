@@ -13,6 +13,8 @@
 #   2) 源码包直接复用 package-source.sh（只传 KEEP_TMP 环境变量，不改其打包逻辑），收下它的 zip/tar.gz。
 #   3) 依赖快照必须能真离线构建成功才算数：打包后用「源码包解出来的 backend + 快照解出来的 repository」
 #      跑 mvn -o 实测一遍（BUILD SUCCESS 才继续），这是依赖快照有没有价值的唯一证据。
+#      --skip-m2 时整段跳过：不生成快照、不做离线实测、也不需要本机装 Maven，
+#      DELIVERY.md 相应改为「联网构建」口径（不出现快照文件名）。
 #   4) 校验和用单进程 Python 生成（Windows 单次 exec 32KB 限制，不能用 find | xargs sha256sum），
 #      与 package-source.sh 保持同一套写法与输出格式。
 #   5) --keep-tmp / KEEP_TMP=1：本脚本与 package-source.sh 全程不做任何批量删除，只在结尾打印
@@ -91,9 +93,14 @@ else
   done
 fi
 if [ -z "$MVN" ]; then
-  echo "[FAIL] 找不到 mvn：请把 Maven 加入 PATH，或放到 $ROOT/.tools/apache-maven-*/" >&2
-  echo "       仅需源码包时可用 --skip-m2 跳过依赖快照" >&2
-  exit 1
+  if [ "$SKIP_M2" = "1" ]; then
+    # --skip-m2 不构建任何东西（源码包只做文件复制），没有 mvn 也能出包
+    echo "[INFO] 找不到 mvn，但本次为 --skip-m2（不生成依赖快照、不做离线构建实测），继续"
+  else
+    echo "[FAIL] 找不到 mvn：请把 Maven 加入 PATH，或放到 $ROOT/.tools/apache-maven-*/" >&2
+    echo "       仅需源码包时可用 --skip-m2 跳过依赖快照" >&2
+    exit 1
+  fi
 fi
 # JAVA_HOME 未设置时回落到仓库内 JDK，并确保 java 在 PATH 上（mvn 脚本靠它找 JVM）
 if ! command -v java >/dev/null 2>&1; then
@@ -110,11 +117,15 @@ if ! command -v java >/dev/null 2>&1; then
   fi
 fi
 if ! command -v java >/dev/null 2>&1; then
-  echo "[FAIL] 找不到 java：请装 JDK 17 并设置 JAVA_HOME，或放到 $ROOT/.tools/jdk-17*/" >&2
-  exit 1
+  if [ "$SKIP_M2" = "1" ]; then
+    echo "[INFO] 找不到 java，但本次为 --skip-m2（不构建），继续"
+  else
+    echo "[FAIL] 找不到 java：请装 JDK 17 并设置 JAVA_HOME，或放到 $ROOT/.tools/jdk-17*/" >&2
+    exit 1
+  fi
 fi
-echo "工具链: mvn=$MVN"
-echo "        java=$(command -v java)"
+echo "工具链: mvn=${MVN:-（未找到，--skip-m2 不需要）}"
+echo "        java=$(command -v java 2>/dev/null || echo '（未找到，--skip-m2 不需要）')"
 
 # ---------------------------------------------------------------------------
 # 1) 暂存目录（每次重建；保留模式下不删任何东西，只要求它是空的）
@@ -146,10 +157,9 @@ done
 # ---------------------------------------------------------------------------
 # 3) Maven 依赖快照 + 离线构建实测
 # ---------------------------------------------------------------------------
-M2_NOTE=""
 if [ "$SKIP_M2" = "1" ]; then
   M2_SIZE=0
-  M2_NOTE="本次为应急模式（--skip-m2），未附依赖快照，路径 B 需联网构建。"  echo
+  echo
   echo "-- [2/4] 跳过 Maven 依赖快照（--skip-m2）--"
 else
   echo
@@ -228,7 +238,6 @@ else
   fi
   M2_SIZE="$(fsize "$TMP/$M2_NAME")"
   echo "   依赖快照: $(mb "$M2_SIZE") MB"
-  M2_NOTE="本次已附依赖快照：按上面命令加 -o 与 -Dmaven.repo.local 即可完全离线构建（发布前已用本快照实测 BUILD SUCCESS）。"
 fi
 
 # ---------------------------------------------------------------------------
@@ -241,9 +250,26 @@ SIZE_ZIP="$(fsize "$TMP/$NAME.zip")"
 SIZE_TGZ="$(fsize "$TMP/$NAME.tar.gz")"
 
 if [ "$SKIP_M2" = "1" ]; then
-  M2_ROW="| （本次未附） | 应急模式 --skip-m2，未生成依赖快照 | — | — |"
+  M2_ROW=""   # 不附快照时包清单里没有这一行（整行删除）
 else
   M2_ROW="| $M2_NAME | Maven 依赖与插件快照（本机 ~/.m2/repository 的完整副本），内网构建用 | $(mb "$M2_SIZE") MB | 甲方开发/运维，无外网环境 |"
+fi
+
+# 路径 B（手工部署）章节随模式变化：附快照 → 离线构建；不附快照 → 联网构建。
+# 用 % 作 sed 分隔符替换（这些值含 / ( ) ~ . 与中文，但都不含 % 与 &）。
+if [ "$SKIP_M2" = "1" ]; then
+  SEC3_TITLE='## 3. 部署路径 B：手工部署'
+  SEC3_UNPACK=''   # 空值：该行整行删除
+  SEC3_BUILD='mvn clean package -DskipTests'
+  SEC3_NOTE='- 本次未附依赖快照：构建需能访问 Maven 仓库（首次约 80MB，1~2 分钟）。
+- 若甲方为内网环境，可另行获取依赖快照：解压快照得到 `repository/` 后，用 `mvn -o -Dmaven.repo.local=<快照解压出的 repository 绝对路径> clean package -DskipTests` 构建，全程不联网。'
+  SEC3_MIRROR_HINT='依赖需从公网下载，网络较慢时可先在 `~/.m2/settings.xml` 配阿里云镜像（配置见下）：'
+else
+  SEC3_TITLE='## 3. 部署路径 B：手工部署 + 离线依赖'
+  SEC3_UNPACK="tar -xzf $M2_NAME                     # 解出 repository/，这就是离线依赖仓库"
+  SEC3_BUILD='mvn -o -Dmaven.repo.local=<上一步 repository 的绝对路径> clean package -DskipTests'
+  SEC3_NOTE='本次已附依赖快照：按上面的命令加 -o 与 -Dmaven.repo.local 即可完全离线构建（发布前已用本快照实测 BUILD SUCCESS）。'
+  SEC3_MIRROR_HINT='能上网时可以省掉 -o 与 -Dmaven.repo.local，首次构建会从 Maven 中央仓库拉取依赖。国内网络较慢时可在 ~/.m2/settings.xml 加阿里云镜像：'
 fi
 
 cat >"$TMP/DELIVERY.md" <<'MD'
@@ -291,15 +317,15 @@ curl http://localhost:8088/api/health        # 期望 {"status":"UP",...}
 
 浏览器访问：`http://<服务器IP>:8088/app/`，用源码包 `README.md`「体验账号」一节里的账号登录。
 
-## 3. 部署路径 B：手工部署 + 离线依赖
+@SEC3_TITLE@
 
 前置：JDK 17、MySQL 8.0.28+（建库 carbonbal，字符集 utf8mb4）。
 
 ```bash
 tar -xzf @TGZ@
-tar -xzf @M2NAME@                     # 解出 repository/，这就是离线依赖仓库
+@SEC3_UNPACK@
 cd @NAME@/platform/backend
-mvn -o -Dmaven.repo.local=<上一步 repository 的绝对路径> clean package -DskipTests
+@SEC3_BUILD@
 ```
 
 运行（按实际环境替换尖括号内容；DB_URL 里有 & 符号，整段用单引号包住）：
@@ -312,9 +338,9 @@ export JWT_SECRET='<用 deploy/gen-secret.sh 生成，或 openssl rand -hex 32>'
 java -jar target/carbonbal.jar --spring.profiles.active=prod
 ```
 
-@M2_NOTE@
+@SEC3_NOTE@
 
-能上网时可以省掉 `-o` 与 `-Dmaven.repo.local`，首次构建会从 Maven 中央仓库拉取依赖。国内网络较慢时可在 `~/.m2/settings.xml` 加阿里云镜像：
+@SEC3_MIRROR_HINT@
 
 ```xml
 <mirror>
@@ -360,14 +386,36 @@ sed -i \
   -e "s#@NAME@#${NAME}#g" \
   -e "s#@ZIP@#${NAME}.zip#g" \
   -e "s#@TGZ@#${NAME}.tar.gz#g" \
-  -e "s#@M2NAME@#${M2_NAME}#g" \
   -e "s#@SIZE_ZIP@#$(mb "$SIZE_ZIP")#g" \
   -e "s#@SIZE_TGZ@#$(mb "$SIZE_TGZ")#g" \
   -e "s#@BUILT_AT@#${BUILT_AT}#g" \
   -e "s#@FLYWAY_VERSION@#${FACTS_FLYWAY_VERSION}#g" \
   -e "s#@MIGRATIONS@#${FACTS_MIGRATIONS}#g" \
-  -e "s#@M2_NOTE@#${M2_NOTE}#g" \
-  -e "s#@M2_ROW@#${M2_ROW}#g" \
+  "$TMP/DELIVERY.md"
+
+# 随模式变化的块（用 % 作分隔符：这些值含 / ( ) ~ 与 |，但都不含 %）
+# 值为空时整行删除，避免在代码块/表格中间留下空行把 Markdown 结构切坏。
+# sed 的 s 命令里不能出现裸换行（会被当成命令结束，报 unterminated `s' command），
+# 所以多行值先转义 \ & % 再把换行写成 \n。
+sed_escape() {
+  printf '%s' "$1" | sed -e 's/[\\&%]/\\&/g' | awk 'BEGIN{ORS=""} {if (NR > 1) printf "\\n"; print}'
+}
+SEC3_TITLE_S="$(sed_escape "$SEC3_TITLE")"
+SEC3_UNPACK_S="$(sed_escape "$SEC3_UNPACK")"
+SEC3_BUILD_S="$(sed_escape "$SEC3_BUILD")"
+SEC3_NOTE_S="$(sed_escape "$SEC3_NOTE")"
+SEC3_MIRROR_HINT_S="$(sed_escape "$SEC3_MIRROR_HINT")"
+M2_ROW_S="$(sed_escape "$M2_ROW")"
+
+[ -n "$SEC3_UNPACK" ] || sed -i '/^@SEC3_UNPACK@$/d' "$TMP/DELIVERY.md"
+[ -n "$M2_ROW" ] || sed -i '/^@M2_ROW@$/d' "$TMP/DELIVERY.md"
+sed -i \
+  -e "s%@SEC3_TITLE@%${SEC3_TITLE_S}%g" \
+  -e "s%@SEC3_UNPACK@%${SEC3_UNPACK_S}%g" \
+  -e "s%@SEC3_BUILD@%${SEC3_BUILD_S}%g" \
+  -e "s%@SEC3_NOTE@%${SEC3_NOTE_S}%g" \
+  -e "s%@SEC3_MIRROR_HINT@%${SEC3_MIRROR_HINT_S}%g" \
+  -e "s%@M2_ROW@%${M2_ROW_S}%g" \
   "$TMP/DELIVERY.md"
 
 if grep -q '@[A-Z_]*@' "$TMP/DELIVERY.md"; then

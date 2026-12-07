@@ -38,12 +38,14 @@ carbonbal-1.0.2/
 | 组件 | 版本 | 说明 |
 |---|---|---|
 | JDK | 17 | 必须；`JAVA_HOME` 指向 JDK 17 |
-| Maven | 3.9+ | 构建与测试 |
+| Maven | 3.9+ | 构建与测试；构建时需能访问 Maven 仓库（外网或内网私服），否则需另行获取依赖快照 |
 | MySQL | 8.0.28+ | 生产运行；字符集 `utf8mb4` / `utf8mb4_bin` |
 | Node.js | 18+（可选） | 仅前端门禁与首屏性能采样需要 `playwright-core` |
 | 系统 | Linux / Windows / macOS | 脚本为 Bash；Windows 用 Git Bash |
 
 ## 3. 五分钟体验（H2 内存库，无需 MySQL）
+
+> 首次构建会从 Maven 中央仓库下载依赖（约 80MB，1~2 分钟）；内网环境请先配好私服，或使用另行提供的依赖快照。
 
 ```bash
 cd platform/backend
