@@ -1,0 +1,64 @@
+{
+  "tolerance": 0.05,
+  "devices": [
+    { "code": "EB-DEMO-E", "name": "演示配电计量表", "energyType": "外购电力", "unit": "kWh", "rate": 0.001 },
+    { "code": "EB-DEMO-G", "name": "演示工艺天然气表", "energyType": "天然气", "unit": "Nm3", "rate": 0.0001 },
+    { "code": "EB-DEMO-H", "name": "演示外购蒸汽表", "energyType": "外购蒸汽", "unit": "GJ", "rate": 1 },
+    { "code": "EB-DEMO-D", "name": "演示厂内柴油计量", "energyType": "柴油", "unit": "吨", "rate": 1 }
+  ],
+  "products": [
+    { "code": "EB-DEMO-AL", "name": "演示铝合金型材", "l1": 0.04, "l2": 0.05, "l3": 0.07 },
+    { "code": "EB-DEMO-M", "name": "演示机加工件", "l1": 0.06, "l2": 0.08, "l3": 0.10 }
+  ],
+  "months": [
+    {
+      "period": "2025-04", "label": "正常配平",
+      "readings": [
+        { "device": "EB-DEMO-E", "qty": 510000 }, { "device": "EB-DEMO-G", "qty": 26500 },
+        { "device": "EB-DEMO-H", "qty": 520 }, { "device": "EB-DEMO-D", "qty": 3 }
+      ],
+      "output": [{ "product": "EB-DEMO-AL", "value": 1098.6, "qty": 1300 }, { "product": "EB-DEMO-M", "value": 681.4, "qty": 620 }],
+      "metering": { "input": 118.20, "utilization": 108.55, "loss": 9.65 }
+    },
+    {
+      "period": "2025-05", "label": "环比上升与产品对标",
+      "readings": [
+        { "device": "EB-DEMO-E", "qty": 620000 }, { "device": "EB-DEMO-G", "qty": 31000 },
+        { "device": "EB-DEMO-H", "qty": 600 }, { "device": "EB-DEMO-D", "qty": 4 }
+      ],
+      "output": [{ "product": "EB-DEMO-AL", "value": 1176.5, "qty": 1180 }, { "product": "EB-DEMO-M", "value": 643.5, "qty": 590 }],
+      "metering": { "input": 144.20, "utilization": 128.64, "loss": 15.56 }
+    },
+    {
+      "period": "2025-06", "label": "能耗峰值与平衡差额告警",
+      "readings": [
+        { "device": "EB-DEMO-E", "qty": 880000 }, { "device": "EB-DEMO-G", "qty": 42000 },
+        { "device": "EB-DEMO-H", "qty": 920 }, { "device": "EB-DEMO-D", "qty": 6 }
+      ],
+      "output": [{ "product": "EB-DEMO-AL", "value": 1524.8, "qty": 1510 }, { "product": "EB-DEMO-M", "value": 1015.2, "qty": 755 }],
+      "metering": { "input": 205.84, "utilization": 179.42, "loss": 18.17 }
+    },
+    {
+      "period": "2025-07", "label": "异常读数、计量缺项与产值回退",
+      "readings": [
+        { "device": "EB-DEMO-E", "qty": 125000 }, { "device": "EB-DEMO-E", "qty": 2400000, "status": "异常" },
+        { "device": "EB-DEMO-G", "qty": 10800 }, { "device": "EB-DEMO-G", "qty": 360, "status": "未知" },
+        { "device": "EB-DEMO-H", "qty": 160 }
+      ],
+      "totalOutput": { "value": 460.5, "qty": 420 },
+      "metering": { "input": 36.20, "utilization": 32.65 }
+    },
+    {
+      "period": "2025-08", "label": "停产实测零值",
+      "readings": [
+        { "device": "EB-DEMO-E", "qty": 0 }, { "device": "EB-DEMO-G", "qty": 0 },
+        { "device": "EB-DEMO-H", "qty": 0 }, { "device": "EB-DEMO-D", "qty": 0 }
+      ],
+      "metering": { "input": 0, "utilization": 0, "loss": 0 }
+    },
+    {
+      "period": "2025-09", "label": "整月待补数据",
+      "readings": []
+    }
+  ]
+}

@@ -1,0 +1,49 @@
+# 依赖与构建产物
+target/
+node_modules/
+.tools/
+dist/*
+!dist/*/
+# 依赖快照体积 235MB，超过 GitHub 单文件限制，统一走 GitHub Release，不进 git
+dist/**/*-m2-offline.tar.gz
+# 历史版本交付包已作废且体积大，不再入库
+dist/1.0.1/**
+platform/.tmp_pkg/
+platform/backend/target/
+
+# 运行数据（含真实租户数据与上传文件，绝不入库）
+data/
+platform/backend/data/
+logs/
+platform/backend/logs/
+backup/
+platform/backend/backup/
+
+# 本地环境变量（含密钥）
+platform/env.sh
+platform/.env.production
+.env.production
+*.env.local
+
+# 审计与临时产物
+.workbuddy/review/artifacts/
+.workbuddy/review/tmp-*/
+.workbuddy/memory/
+.screenshots/
+*.log
+*.exec
+platform/.deps-audit/
+platform/backend/.deps-audit/
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# 分享/导出临时产物
+.trae-html-share-packages/
+
+# 本地归档（不参与构建，仅本机留存的历史资料）
+.archive/
+
+# 门禁趋势日志（每次 gate 运行追加，属生成物）
+carbonbal-web/docs/verification/gate_history.jsonl
