@@ -83,7 +83,7 @@
 
     const stepBody = () => {
       if (step === 0) {
-        return `<div class="grid grid-2" style="gap:0 14px">
+        return `<div class="grid grid-2">
           <div class="field" style="grid-column:1/-1"><label class="req">企业名称</label>
             <input class="input" data-k="name" value="${esc(data.name)}" placeholder="营业执照上的全称"></div>
           <div class="field"><label>企业编码</label>
@@ -94,7 +94,7 @@
         <div class="small muted" style="margin-top:8px">开通后自动创建默认厂区；默认角色【运营】在角色模块上线后自动补齐。</div>`;
       }
       if (step === 1) {
-        return `<div class="grid grid-2" style="gap:0 14px">
+        return `<div class="grid grid-2">
           <div class="field"><label class="req">管理员姓名</label>
             <input class="input" data-k="adminName" value="${esc(data.adminName)}" placeholder="如 陈立"></div>
           <div class="field"><label class="req">管理员手机号</label>
@@ -103,7 +103,7 @@
         <div class="small muted" style="margin-top:8px">该手机号未注册时会创建账号并返回一次性初始密码；已注册则直接成为租户管理员。</div>`;
       }
       if (step === 2) {
-        return `<div class="grid grid-2" style="gap:0 14px">
+        return `<div class="grid grid-2">
           <div class="field"><label class="req">授权开始</label><input class="input" type="date" data-k="licenseStartAt" value="${esc(data.licenseStartAt)}"></div>
           <div class="field"><label class="req">授权到期</label><input class="input" type="date" data-k="licenseEndAt" value="${esc(data.licenseEndAt)}"></div>
           <div class="field"><label>套餐</label><select class="select" data-k="plan">
@@ -239,7 +239,7 @@
   function editForm(t) {
     modal({
       title: '租户设置 · ' + t.name, width: 520,
-      body: `<form id="te-form"><div class="grid grid-2" style="gap:0 14px">
+      body: `<form id="te-form"><div class="grid grid-2">
         <div class="field" style="grid-column:1/-1"><label class="req">企业名称</label>
           <input class="input" name="name" value="${esc(t.name)}"></div>
         <div class="field"><label>套餐</label><select class="select" name="plan">
@@ -276,8 +276,8 @@
     const warn = t.status === 'expired' || t.status === 'suspended'
       ? `该租户当前为「${STATUS[t.status].text}」状态，超级管理员仍可进入。` : '';
     const ok = await confirm({
-      title: '进入租户',
-      content: `将以超级管理员身份进入「${t.name}」的业务上下文，可查看和管理该租户全部数据。${warn}`,
+      title: '确认进入代管',
+      content: `将进入「${esc(t.name)}」（${esc(t.tenantCode || t.code || t.orgId)}）。代管期间的业务操作将影响该租户，完成后请退出代管。${warn}`,
       okText: '进入'
     });
     if (!ok) return;
@@ -290,8 +290,8 @@
   async function changeStatus(t, action) {
     if (!t) return;
     const map = {
-      suspend: { title: '停用租户', content: `停用「${t.name}」后，该租户所有账号立即无法登录、已登录会话失效。`, ok: '停用' },
-      resume: { title: '恢复租户', content: `恢复「${t.name}」后，租户成员可正常登录（授权期仍需有效）。`, ok: '恢复' }
+      suspend: { title: '停用租户', content: `停用「${esc(t.name)}」（${esc(t.tenantCode || t.code || t.orgId)}）后，${t.members} 名成员的账号立即无法登录、已登录会话失效。`, ok: '停用' },
+      resume: { title: '恢复租户', content: `恢复「${esc(t.name)}」后，租户成员可正常登录（授权期仍需有效）。`, ok: '恢复' }
     };
     const cfg = map[action];
     const ok = await confirm({ title: cfg.title, content: cfg.content, okText: cfg.ok, danger: action === 'suspend' });
@@ -330,7 +330,7 @@
           <div class="card-head"><h2 class="card-title">租户列表</h2>
             <span class="card-sub">${st.loaded ? '共 ' + st.total + ' 家' : '加载中…'}</span></div>
           <div style="padding:0 16px 12px">
-            <div class="filters" style="display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr) auto;gap:10px;align-items:end">
+            <div class="filters tenant-filters">
               <div class="field"><label>关键词</label><input class="input" id="t-kw" placeholder="企业名称 / 编码 / 短码" value="${esc(st.kw)}"></div>
               <div class="field"><label>状态</label><select class="select" id="t-status">
                 ${[['', '全部'], ['active', '正常'], ['pending', '未生效'], ['suspended', '已停用'], ['expired', '已到期']]
@@ -355,7 +355,7 @@
             <td class="num">${t.members}</td>
             <td class="small">${esc(t.adminName || '—')}<div class="muted mono">${esc(t.adminPhone || '')}</div></td>
             <td class="actions">
-              <button class="btn btn-sm btn-ghost" data-enter="${t.orgId}">进入租户</button>
+              <button class="btn btn-sm btn-ghost" data-enter="${t.orgId}">进入代管</button>
               <button class="btn btn-sm" data-renew="${t.orgId}">续期</button>
               ${t.status === 'suspended'
                 ? `<button class="btn btn-sm" data-resume="${t.orgId}">恢复</button>`
@@ -406,6 +406,7 @@
     ov.loading = true;
     try {
       ov.data = await CarbonAPI.request('GET', '/platform/overview');
+      ov.updatedAt = new Date().toLocaleString('zh-CN', { hour12: false });
       ov.loaded = true;
     } catch (e) {
       toast('err', e.message);
@@ -455,13 +456,13 @@
       ];
       return `<div class="page">
         <div class="page-head"><div><h1 class="page-title">平台概览</h1>
-          <p class="page-desc">所有租户的规模、授权到期与近期平台操作；到期即阻断该租户全部账号</p></div>
+          <p class="page-desc">更新于 ${esc(ov.updatedAt)} · 临期统计从当前时刻至未来 30 天内到期的正常租户</p></div>
           <div class="page-actions">
             <button class="btn" id="ov-tenant">租户列表</button>
             <button class="btn btn-primary" id="ov-new">${icon('plus', 15)} 开通租户</button></div></div>
 
         <div class="grid grid-3" style="margin-bottom:13px">
-          ${kpis.map(([l, v, u, st]) => `<div class="kpi"><div class="kpi-label">${l}</div>
+          ${kpis.map(([l, v, u, st]) => `<div class="kpi"><div class="kpi-label">${l === '30 日内到期' ? `<button class="btn btn-sm" id="ov-expiring">${l} · 查看租户</button>` : l}</div>
             <div class="kpi-value" style="${st}">${v}<small>${u}</small></div></div>`).join('')}
         </div>
 
@@ -491,7 +492,7 @@
                 style="padding:9px 0${i === recent.length - 1 ? '' : ';border-bottom:1px dashed var(--line)'}">
                 <div style="min-width:0">
                   <div class="small"><b>${esc(r.actionLabel || r.action)}</b>
-                    <span class="muted">· ${esc(r.targetName || ('租户 #' + (r.entityId || '') + '（已删除）'))}</span></div>
+                    <span class="muted">· ${esc(r.targetName || (r.entityId ? '租户 #' + r.entityId + '（名称未匹配）' : '未关联租户'))}</span></div>
                   <div class="small muted">${esc(shortAt(r.loggedAt))} · ${esc(r.actor || '系统')}</div>
                 </div>
                 <span class="tag tag-muted">${esc(r.entityLabel || r.entity || '')}</span></div>`).join('')}</div>`
@@ -509,6 +510,10 @@
       if (!ov.loaded) loadOverview().then(() => UI.render()).catch(e => toast('err', e.message));
       const bind = (sel, fn) => { const el = $(sel, root); if (el) el.onclick = fn; };
       bind('#ov-new', createWizard);
+      bind('#ov-expiring', () => {
+        Object.assign(st, { kw: '', status: '', expiring: '30', page: 1, rows: [], total: 0, loaded: false });
+        location.hash = '#/platform/tenants';
+      });
       bind('#ov-tenant', () => { location.hash = '#/platform/tenants'; });
       bind('#ov-audit', () => { location.hash = '#/platform/audit'; });
       $$('[data-ov-renew]', root).forEach(b => b.onclick = () => {
@@ -535,11 +540,15 @@
     try {
       const r = await CarbonAPI.request('GET', '/platform/audit?' + qs.toString());
       if (seq !== pa.seq) return;
+      pa.error = '';
       pa.rows = r.rows || [];
       pa.total = r.total || 0;
       pa.loaded = true;
       if (pa.page > 1 && !pa.rows.length && pa.total > 0) { pa.page -= 1; return loadPlatformAudit(); }
-    } catch (e) { toast('err', e.message); }
+    } catch (e) {
+      if (seq !== pa.seq) return;
+      Object.assign(pa, { rows: [], total: 0, loaded: false, error: e.message || '请求失败' });
+    }
   }
 
   function changeSummary(before, after, action) {
@@ -555,7 +564,14 @@
   }
 
   function pretty(s) {
-    try { return JSON.stringify(JSON.parse(s), null, 2); } catch (e) { return s || ''; }
+    if (!s) return '';
+    try {
+      return JSON.stringify(JSON.parse(s), (key, value) => {
+        if (value == null) return value;
+        if (/password|passwd|pwd|secret|token|credential|phone|mobile|email|idcard|密码|手机号|邮箱/i.test(key)) return '***';
+        return typeof value === 'string' ? value.replace(/(1[3-9]\d)\d{4}(\d{4})/g, '$1****$2') : value;
+      }, 2);
+    } catch (e) { return '非结构化内容，请联系平台管理员核查'; }
   }
 
   route('/platform/audit', {
@@ -563,12 +579,13 @@
     render() {
       return `<div class="page">
         <div class="page-head"><div><h1 class="page-title">平台审计</h1>
-          <p class="page-desc">跨租户的平台侧操作留痕：开通、设置、续期、停用、恢复与代管进入</p></div></div>
+          <p class="page-desc">可按租户编码或操作人查询。代管记录逐笔显示，不按时间推断会话关系。</p></div></div>
 
         <section class="card" style="margin-bottom:13px"><div class="card-body"><div class="filters">
+          ${pa.error ? `<p role="alert">加载失败 · ${esc(pa.error)}，请重新查询。</p>` : ''}
           <div class="field"><label>动作</label><select class="select" id="pa-action">
             ${PA_ACTIONS.map(([v, t]) => `<option value="${v}" ${v === pa.action ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
-          <div class="field"><label>关键词</label><input class="input" id="pa-kw" placeholder="租户名称 / 编码 / 操作人" value="${esc(pa.kw)}"></div>
+          <div class="field"><label>关键词</label><input class="input" id="pa-kw" placeholder="租户名称 / 企业编码 / 租户编码 / 操作人" value="${esc(pa.kw)}"></div>
           <div class="field" style="min-width:236px" data-parange><label>操作日期</label>
             ${UI.rangePicker({ mode: 'date', from: pa.from, to: pa.to, ph: '开始日期 ~ 结束日期' })}</div>
           <div class="field"><label>&nbsp;</label><div class="toolbar">
@@ -578,7 +595,7 @@
 
         <section class="card">
           <div class="card-head"><h2 class="card-title">操作记录</h2>
-            <span class="card-sub">${pa.loaded ? '共 ' + pa.total + ' 条' : '加载中…'}</span></div>
+            <span class="card-sub">${pa.error ? '加载失败' : pa.loaded ? '共 ' + pa.total + ' 条' : '加载中…'}</span></div>
           <div class="table-wrap"><table class="tb"><thead><tr>
             <th style="width:148px">时间</th><th>操作人</th><th>动作</th><th>目标租户</th>
             <th>变更摘要</th><th style="width:60px"></th></tr></thead>
@@ -590,13 +607,13 @@
               <td class="small muted">${esc(changeSummary(r.beforeJson, r.afterJson, r.action))}</td>
               <td><button class="btn btn-sm btn-ghost" data-pa-open="${r.id}">详情</button></td>
             </tr>`).join('')
-            : `<tr><td colspan="6"><div class="tb-empty">${icon('file')}<div>${pa.loaded ? '没有符合条件的平台操作' : '加载中…'}</div></div></td></tr>`}
+            : `<tr><td colspan="6"><div class="tb-empty">${icon('file')}<div>${pa.error ? '加载失败' : pa.loaded ? '没有符合条件的平台操作' : '加载中…'}</div></div></td></tr>`}
           </tbody></table></div>
           ${pager(pa.total, pa.page, pa.size)}
         </section></div>`;
     },
     mount(root) {
-      if (!pa.loaded) loadPlatformAudit().then(() => UI.render());
+      if (!pa.loaded && !pa.error) loadPlatformAudit().then(() => UI.render());
       UI.bindRangePickers(root);
       const readRange = () => {
         const box = root.querySelector('[data-parange] [data-rp]');

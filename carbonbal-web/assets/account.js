@@ -10,33 +10,31 @@
     const onDone = opts && opts.onDone;
     let finished = false;
     modal({
-      title: forced ? '首次登录：请修改初始密码' : '', width: 470,
+      title: forced ? '首次登录，请设置新密码' : '建议更新密码', width: 470,
       body: `<div style="background:${forced ? '#fff1f0' : '#fffbe6'};border:1px solid ${forced ? '#ffccc7' : '#ffe58f'};border-radius:8px;padding:8px 10px;font-size:12.5px;color:${forced ? '#a8071a' : '#ad6800'};margin:0 24px 14px 0">
-          <b>!</b> ${forced ? '当前使用的是管理员下发的临时密码，修改后才能进入系统。' : '根据《网络安全法》和《数据安全法》要求，需要定期修改密码保障数据安全！'}</div>
+          <b>!</b> ${forced ? '当前使用的是管理员下发的临时密码，修改后才能进入系统。' : '修改成功后请使用新密码重新登录。'}</div>
         <form id="pwd-form" novalidate>
           <div class="field" data-f="old" style="margin-bottom:12px"><label class="req">原密码</label>
             <input class="input" type="password" name="old" placeholder="请输入原密码" autocomplete="current-password"><div class="err-msg"></div></div>
           <div class="field" data-f="next" style="margin-bottom:12px"><label class="req">新密码</label>
             <input class="input" type="password" name="next" placeholder="请输入新密码" autocomplete="new-password">
-            <div class="small muted" style="margin-top:4px">${RULE}</div><div class="err-msg"></div></div>
+            <ul class="small muted" id="pwd-rules"><li>${RULE}</li></ul><div class="err-msg"></div></div>
           <div class="field" data-f="again" style="margin-bottom:16px"><label class="req">确认密码</label>
             <input class="input" type="password" name="again" placeholder="请输入确认密码" autocomplete="new-password">
-            <div class="small muted" style="margin-top:4px">${RULE}</div><div class="err-msg"></div></div>
+            <div class="err-msg"></div></div>
           <div style="text-align:center"><button type="button" class="btn btn-primary" id="pwd-save" style="min-width:104px">修改密码</button>
-            ${forced ? '' : ''}</div>
+          </div>
         </form>`,
       onMount(wrap, close) {
-        const box = wrap.querySelector('.modal');
-        if (box) box.style.position = 'relative';
-        const head = wrap.querySelector('.modal-head');
-        if (head) { head.style.cssText = 'position:absolute;right:10px;top:10px;border:0;padding:0;background:transparent;z-index:2'; head.querySelector('.modal-title').style.display = 'none'; }
+        CarbonAPI.request('GET','/auth/password-policy').then(p => {
+          if (p.rules?.length) wrap.querySelector('#pwd-rules').innerHTML = p.rules.map(r => `<li>${UI.esc(r)}</li>`).join('');
+        }).catch(() => {});
         const form = wrap.querySelector('#pwd-form');
         const setE = (n, m) => {
           const f = form.querySelector(`[data-f="${n}"]`); if (!f) return;
           f.classList.toggle('error', !!m);
           f.querySelector('.err-msg').textContent = m || '';
           f.querySelector('.err-msg').style.color = m ? 'var(--danger-600)' : '';
-          const hint = f.querySelector('.small.muted'); if (hint) hint.style.display = m ? 'none' : '';
         };
         form.querySelectorAll('input').forEach(i => i.oninput = () => setE(i.name, ''));
         form.querySelector('#pwd-save').onclick = async () => {
@@ -44,9 +42,9 @@
           let bad = false;
           if (!d.old) { setE('old', '请输入原密码'); bad = true; }
           if (!okPwd(d.next)) { setE('next', RULE); bad = true; }
-          if (!okPwd(d.again)) { setE('again', RULE); bad = true; }
+          if (d.next !== d.again || !d.again) { setE('again', '请再次输入相同的新密码'); bad = true; }
           if (bad) { toast('err', '参数验证错误，请仔细填写表单数据!'); return; }
-          if (d.next !== d.again) { toast('err', '新密码与确认密码不一致'); return; }
+
           const btn = form.querySelector('#pwd-save');
           btn.disabled = true; btn.textContent = '提交中…';
           try {

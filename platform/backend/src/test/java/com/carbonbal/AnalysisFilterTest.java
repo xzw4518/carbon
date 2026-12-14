@@ -20,6 +20,14 @@ class AnalysisFilterTest extends ApiTestSupport {
         assertThat(all.http()).isEqualTo(200);
         int total = all.body().path("table").path("rows").size();
         assertThat(total).isGreaterThan(0);
+        String id = all.body().path("table").path("rows").get(total - 1).path("id").asText();
+        Resp single = call(get("/api/analysis/footprint").param("footprintId", id), filler, null);
+        JsonNode records = single.body().path("table").path("rows");
+        assertThat(records.size()).isOne();
+        assertThat(records.get(0).path("id").asText()).isEqualTo(id);
+        Resp otherYear = call(get("/api/analysis/footprint").param("year", "2001")
+                .param("footprintId", id), filler, null);
+        assertThat(otherYear.body().path("table").path("rows")).isEmpty();
 
         Resp hit = call(get("/api/analysis/footprint").param("year", "2026"), filler, null);
         assertThat(hit.http()).isEqualTo(200);

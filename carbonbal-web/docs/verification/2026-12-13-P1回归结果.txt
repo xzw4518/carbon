@@ -1,0 +1,115 @@
+--- l0 ---
+CASE 能碳管理平台  version 1.0.2  node v24.22.3  2026-12-13T02:51:13.832Z
+
+[PASS] F01 必填文件       9 个
+[PASS] F02 JS 语法      18 个
+[PASS] F03 菜单→路由      42 个入口
+[PASS] F04 图标引用       44 种
+[PASS] F05 原生弹窗       0 处
+[PASS] F06 静态资源引用     5 个
+[PASS] F07 关键数据集      20 项
+[PASS] F08 DOM id 唯一  40 个
+[PASS] F09 字号阶梯       正文 9 种（10/11/11.5/12/12.5/13/14/15/16），展示型 4 种白名单
+[PASS] F10 菜单唯一性      42 条路径无重复
+[PASS] F11 mock 残留    0 处，体积 687KB
+[PASS] F12 XSS 断言     PASS (6/6)
+
+RESULT: PASS (12/12)
+--- l1 ---
+[PASS] U00 登录页预填                无预填、无演示提示
+[PASS] U01 路由渲染                 39/39
+[PASS] U02 控制台错误                0 条
+[PASS] U03 列表数据                 5 个列表有数据
+[PASS] U05 A11Y img alt         7 页图片均有 alt
+[PASS] U05b A11Y 按钮可访问名          7 页按钮均有文本/aria-label
+[PASS] U05c A11Y 表单 label        7 页控件均有 label/aria-label
+[PASS] U05d A11Y document.title  标题非空
+[PASS] U06 键盘可达                 Tab 推进 8 个焦点（可聚焦 4 个）
+[PASS] U04 移动端 390              6 页无横向溢出
+[PASS] U07 路由覆盖                 39 测 + 4 跳过 = 43 全部路由
+[SKIP] U07 路由跳过                 /platform/tenants — 平台运营侧，需 platform_admin
+[SKIP] U07 路由跳过                 /platform/overview — 平台运营侧，需 platform_admin
+[SKIP] U07 路由跳过                 /platform/audit — 平台运营侧，需 platform_admin
+[SKIP] U07 路由跳过                 /group/overview — 集团汇总为特权页面，默认管理员未授予
+[SKIP] U07 路由未注册                /external/portal — 前端未声明该路由，无需测试
+[SKIP] U08 Firefox 引擎           浏览器未安装（browserType.launch: Executable doesn't exist at %USERPROFILE%\AppData）
+[SKIP] U09 WebKit 引擎            浏览器未安装（browserType.launch: Executable doesn't exist at %USERPROFILE%\AppData）
+
+RESULT: PASS (11/11, skipped=7)
+--- l2 ---
+[PASS] L01 登录后首页渲染 — 2 个 KPI
+[PASS] L02 退出登录回到登录页 — 登录框可见、Cookie 已清
+[PASS] L03 退出后可再次登录 — 重新登录成功
+[PASS] L04 全局搜索跳转 — #/carbon-emission/quota/list
+[PASS] L05 通知铃铛弹窗 — 预警通知弹窗可打开/关闭
+[PASS] L06 网站设置抽屉 — 抽屉可打开/关闭
+[PASS] L07 页签打开与切换 — 4 个页签，切换正常
+[PASS] L08 产品列表筛选与重置 — 筛选 1 条，重置 5 条
+[PASS] L09 设备数据分页 — 翻到第 2 页
+[PASS] L10 编辑产品弹窗回填 — 回填：冷轧钢板组件
+[PASS] L11 审计详情弹窗 — 详情可打开/关闭
+[PASS] L12 新增成员弹窗 — 表单可打开/关闭，已无三项配置
+[PASS] L13 新建角色页面树 — 48 个页面可选
+[PASS] L14 修改密码弹窗 — 弹窗可打开/关闭
+[PASS] L15 导出 CSV 触发下载 — 产品_20261213-105206.csv
+[PASS] L22 企业信息编辑回填 — 回填：华东精密制造有限公司
+[PASS] L23 报告生成弹窗 — 弹窗可打开/关闭
+[PASS] L24 预警处理弹窗 — 处理弹窗可打开/关闭
+[PASS] L25 审计按动作筛选 — 筛选后 1 行
+[PASS] L26 停用成员需确认 — 确认弹窗可打开/取消
+[PASS] L27 角色编辑回显页面勾选 — 46 个页面已勾选
+[PASS] L28 UI 新增→编辑→删除产品 — 新增/编辑/删除闭环通过
+[PASS] L29 列表批量删除 — 勾选 2 条并删除
+[PASS] L30 UI 新建角色→删除 — 角色创建/删除通过
+[PASS] L33 通知“查看”可跳转 — #/common-warning/record/list?recordId=3
+[PASS] L34 关闭当前页签 — 关闭后 9 个
+[PASS] L36 报告生成闭环 — PDF 已生成
+[PASS] L37 预警标记已读 — 未读 2→1
+[PASS] L35 会话过期自动回登录页 — 登录已过期，请重新登录
+[PASS] L38 信用资产/节能改造/能源管理可导出 — 3 类导出均触发下载
+[PASS] L39 供应链分析筛选只列一级供应商 — 4 个一级可选，0 个下级已排除
+[PASS] L40 核算审批链：提交→复核→批准→锁定→解锁 — UI 点击 复核/批准/锁定 · 状态链 submitted → reviewed → approved → locked → draft
+[PASS] L16 管理员流程无脚本异常 — 0 异常
+[PASS] L17 平台概览与进入/退出租户 — 平台概览固定，关闭页签与代管往返正常
+[PASS] L20 续期弹窗月份联动 — 选 6 个月生效
+[PASS] L21 开通向导四步可前进 — 4 步可达确认页，未提交
+[PASS] L19 移动端菜单展开 — 侧边栏可展开
+[PASS] L31 首登改密后重新登录 — 强制改密→重新登录成功
+[PASS] L32 错误密码提示 — 手机号或密码错误
+
+RESULT: PASS (39/39)
+--- spec ---
+PASS enterprise/info
+PASS carbon-product/product/list
+PASS carbon-output/production-value/list
+PASS carbon-output/total-value/list
+PASS carbon-asset/ccer/list
+PASS carbon-verify/evidence/list
+PASS carbon-verify/report/list
+PASS carbon-facility/facility/list
+PASS common-warning/event/list
+PASS carbon-economize/renovation-project/list
+PASS system/tenant
+PASS carbon-analysis/energy-structure-analysis/index?from=2026-11&to=2026-11
+PASS carbon-analysis/energy-strategy-recommend/index
+PASS trade
+PASS intensity
+PASS supplier
+PASS benchmark
+PASS audit-retry
+PASS device
+PASS password
+PASS energy
+PASS carbon
+PASS monthly warning
+PASS notification detail
+PASS monitor
+PASS 403
+PASS 404
+PASS mobile tabs
+PASS login captcha
+PASS legacy
+[]
+--- plat ---
+PASS platform 30 days
+PASS platform audit

@@ -17,13 +17,20 @@ public class EnergyController {
     @GetMapping("/energy-mgmt")
     public ApiResponse mgmt(@RequestParam(defaultValue = "1") int page,
                             @RequestParam(defaultValue = "10") int size,
-                            @RequestParam(required = false) String keyword) {
-        return ApiResponse.ok(service.listMgmt(page, size, keyword));
+                            @RequestParam(required = false) String keyword,
+                            @RequestParam(required = false) Integer year) {
+        return ApiResponse.ok(service.listMgmt(page, size, keyword, year));
     }
 
     @GetMapping("/energy-mgmt/{id}")
     public ApiResponse mgmtDetail(@PathVariable Long id) {
         return ApiResponse.ok(service.detailMgmt(id));
+    }
+
+    @GetMapping("/energy-mgmt/{id}/edit")
+    @PreAuthorize("hasAnyRole('ADMIN', 'USER')")
+    public ApiResponse mgmtForEdit(@PathVariable Long id) {
+        return ApiResponse.ok(service.editMgmt(id));
     }
 
     @PostMapping("/energy-mgmt")

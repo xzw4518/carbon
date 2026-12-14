@@ -62,9 +62,10 @@ public class AnalysisController {
 
     @GetMapping("/analysis/footprint")
     public ApiResponse footprint(@RequestParam(required = false) Long productId,
+                                 @RequestParam(required = false) Long footprintId,
                                  @RequestParam(required = false) String product,
                                  @RequestParam(required = false) Integer year) {
-        return ApiResponse.ok(service.footprintAnalysis(productId, product, year));
+        return ApiResponse.ok(service.footprintAnalysis(productId, product, year, footprintId));
     }
 
     @GetMapping("/analysis/supply-chain")

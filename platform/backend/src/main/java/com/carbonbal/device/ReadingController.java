@@ -23,10 +23,11 @@ public class ReadingController {
                             @RequestParam(defaultValue = "10") int size,
                             @RequestParam(required = false) Long deviceId,
                             @RequestParam(required = false) String keyword,
+                            @RequestParam(required = false) String fuel,
                             @RequestParam(required = false) String status,
                             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime from,
                             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime to) {
-        return ApiResponse.ok(service.page(page, size, deviceId, keyword, status, from, to));
+        return ApiResponse.ok(service.page(page, size, deviceId, keyword, status, from, to, fuel));
     }
 
     @GetMapping

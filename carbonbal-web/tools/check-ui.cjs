@@ -143,7 +143,9 @@ async function runSuite(browser, tag, suites) {
   return true;
 }
 
-(async () => {
+module.exports = { runSuite, chromium, CHROME };
+
+if (require.main === module) (async () => {
   let browser;
   try {
     browser = await chromium.launch(CHROME ? { executablePath: CHROME, headless: true } : { headless: true });
@@ -153,7 +155,7 @@ async function runSuite(browser, tag, suites) {
   }
 
   const suites = async (page, ctx) => {
-    await page.waitForFunction(() => Object.keys((window.UI && UI.routes) || {}).length >= 30, null, { timeout: 15000 });
+    await page.waitForFunction(() => window.__pagesReady === true, null, { timeout: 15000 });
     const routes = await page.evaluate(() => Object.keys(UI.routes || {}));
     const testable = routes.filter((r) => !SKIP.has(r));
 

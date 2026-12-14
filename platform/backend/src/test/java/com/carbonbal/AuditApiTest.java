@@ -60,6 +60,13 @@ class AuditApiTest extends ApiTestSupport {
 
         JsonNode byEntity = call(get("/api/audit-logs?entity=product&size=20"), admin, null).body();
         assertThat(byEntity.path("total").asLong()).isPositive();
+        String id = byEntity.path("rows").get(0).path("entityId").asText();
+        JsonNode exact = call(get("/api/audit-logs").param("entity", "product")
+                .param("entityId", id), admin, null).body();
+        assertThat(exact.path("total").asLong()).isPositive();
+        for (JsonNode row : exact.path("rows")) assertThat(row.path("entityId").asText()).isEqualTo(id);
+        assertThat(call(get("/api/audit-logs?entity=product&entityId=not-a-product-id"), admin, null)
+                .body().path("total").asLong()).isZero();
         for (JsonNode row : byEntity.path("rows")) {
             assertThat(row.path("entity").asText()).isEqualTo("product");
         }

@@ -188,11 +188,48 @@ class PlatformDomainTest extends ApiTestSupport {
     }
 
     @Test
+    @Order(11)
+    void energyContactIsMaskedOutsideEditing() throws Exception {
+        String admin = login("admin", "Admin@2026!Pass");
+        String member = login("filler", "Test@2026!Pass");
+        String path = "/api/energy-mgmt";
+        String number = "13812345678";
+        Resp created = call(post(path), member, Map.of("atDate","2022-02-12","orgName","测试机构","duty","甲","contact",number));
+        assertThat(created.http()).isEqualTo(200);
+        String item = path + "/" + created.body().path("id").asText();
+        for (String token : java.util.List.of(admin, member)) {
+            String expected = admin.equals(token) ? number : "138****5678";
+            assertThat(call(get(path).param("year","2022"), token, null).body()
+                    .path("rows").get(0).path("contact").asText()).isEqualTo(expected);
+            assertThat(call(get(item), token, null).body().path("contact").asText()).isEqualTo(expected);
+            assertThat(call(get(item + "/edit"), token, null).body().path("contact").asText()).isEqualTo(number);
+            String csv = mvc.perform(get("/api/export").param("resource","energy-mgmt")
+                    .param("from","2022-01-01").param("to","2022-12-31")
+                    .header("Authorization","Bearer " + token)).andReturn().getResponse()
+                    .getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+            assertThat(csv).contains(expected);
+            if (member.equals(token)) assertThat(csv).doesNotContain(number);
+        }
+        assertThat(call(put(item), member, Map.of("atDate","2022-02-12","orgName","测试机构",
+                "duty","乙","contact","138****5678","version",created.body().path("version").asInt())).http()).isEqualTo(200);
+        assertThat(call(get(item), admin, null).body().path("contact").asText()).isEqualTo(number);
+    }
+
+    @Test
     @Order(10)
     void energyMgmtUniqueDateAndRetrofitList() throws Exception {
         String filler = login("filler", "Test@2026!Pass");
         Resp list = call(get("/api/energy-mgmt"), filler, null);
         assertThat(list.body().path("total").asLong()).isGreaterThanOrEqualTo(2);
+
+        for (String year : java.util.List.of("2025", "2026")) {
+            Resp subset = call(get("/api/energy-mgmt").param("year", year).param("keyword", "设备动力部"), filler, null);
+            assertThat(subset.body().path("total").asLong()).isPositive();
+            subset.body().path("rows").forEach(row ->
+                    assertThat(row.path("atDate").asText()).startsWith(year + "-"));
+        }
+        assertThat(call(get("/api/energy-mgmt?year=2025&keyword=李国强"), filler, null)
+                .body().path("total").asLong()).isZero();
 
         Resp dup = call(post("/api/energy-mgmt"), filler, Map.of(
                 "atDate", "2026-01-15", "orgName", "设备动力部", "duty", "李国强"));

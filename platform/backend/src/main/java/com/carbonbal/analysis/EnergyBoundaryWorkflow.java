@@ -55,6 +55,13 @@ public class EnergyBoundaryWorkflow {
                             String confirmedBy, LocalDateTime confirmedAt, Long alertId) {
         public BigDecimal getDifferenceTce() { return difference(data); }
         public boolean isOverTolerance() { return data.metering().exceeds(data.toleranceTce()); }
+        public BigDecimal getUtilizationRate() { return boundaryRate(data.utilizationTce()); }
+        public BigDecimal getLossRate() { return boundaryRate(data.lossTce()); }
+
+        private BigDecimal boundaryRate(BigDecimal amount) {
+            if (getDifferenceTce() == null || data.inputTce().signum() <= 0) return null;
+            return com.carbonbal.common.EnergyMath.ratio(amount, data.inputTce());
+        }
     }
     public record Work(String period, Data data, String state, int version, String entryMode, String reviewNote,
                        String updatedBy, LocalDateTime updatedAt) {
@@ -150,12 +157,7 @@ public class EnergyBoundaryWorkflow {
         if (!YearMonth.parse(key).isBefore(YearMonth.now())) {
             throw BizException.validation("只能确认已结束月份的边界计量");
         }
-        List<String> states = jdbc.queryForList(
-                "select status from accounting_period where org_id = ? and period = ? for update",
-                String.class, org, key);
-        if (states.contains("locked") || states.contains("approved")) {
-            throw BizException.locked("本月核算期已锁定或批准，请先按现有流程解锁或重新开启");
-        }
+        requireOpenAccountingPeriod(org, key);
         Published previous = published(org, key, key).stream().findFirst().orElse(null);
         Long alertId = syncAlert(org, key, work.data(), previous == null ? null : previous.alertId());
         publish(org, work, previous, alertId);
@@ -195,6 +197,15 @@ public class EnergyBoundaryWorkflow {
         long org = CurrentUser.orgId();
         jdbc.queryForObject("select id from org where id = ? for update", Long.class, org);
         return org;
+    }
+
+    void requireOpenAccountingPeriod(long org, String period) {
+        List<String> states = jdbc.queryForList(
+                "select status from accounting_period where org_id = ? and period = ? for update",
+                String.class, org, period);
+        if (states.contains("locked") || states.contains("approved")) {
+            throw BizException.locked("本月核算期已锁定或批准，请先按现有流程解锁或重新开启");
+        }
     }
 
     private Work requireState(long org, String key, Integer version, String state) {
@@ -303,7 +314,7 @@ public class EnergyBoundaryWorkflow {
                     && "open".equals(old.getStatus())) return old.getId();
             alerts.update(null, Wrappers.<AlertRecord>lambdaUpdate().eq(AlertRecord::getId, old.getId())
                     .eq(AlertRecord::getOrgId, org).set(AlertRecord::getMetricValue, difference)
-                    .set(AlertRecord::getThreshold, tolerance).set(AlertRecord::getStatus, "open")
+                    .set(AlertRecord::getTriggerOp, ">").set(AlertRecord::getThreshold, tolerance).set(AlertRecord::getStatus, "open")
                     .set(AlertRecord::getIsRead, 0).set(AlertRecord::getHandledBy, null).set(AlertRecord::getHandledAt, null));
             audit.record("alert_record", old.getId(), "update", old, alerts.selectById(old.getId()));
             return old.getId();
@@ -315,6 +326,7 @@ public class EnergyBoundaryWorkflow {
         alert.setMetric("能耗");
         alert.setMetricValue(difference);
         alert.setThreshold(tolerance);
+        alert.setTriggerOp(">");
         alert.setUnit("tce");
         alert.setOccurredAt(YearMonth.parse(period).atEndOfMonth().atTime(23, 59, 59));
         alert.setStatus("open");

@@ -6,8 +6,6 @@ import com.carbonbal.accounting.AccountingPeriodMapper;
 import com.carbonbal.alert.AlertRecord;
 import com.carbonbal.alert.AlertRecordMapper;
 import com.carbonbal.analysis.AnalysisSupport.Range;
-import com.carbonbal.asset.CarbonAsset;
-import com.carbonbal.asset.CarbonAssetMapper;
 import com.carbonbal.auth.CurrentUser;
 import com.carbonbal.common.BizException;
 import com.carbonbal.common.EnergyMath;
@@ -71,7 +69,7 @@ public class AnalysisService {
     private final AccountingPeriodMapper periods;
     private final ProductionValueMapper production;
     private final TotalValueMapper totals;
-    private final CarbonAssetMapper assets;
+    private final AnnualQuota annualQuota;
     private final ProductMapper products;
     private final AlertRecordMapper alerts;
     private final RetrofitMapper retrofits;
@@ -79,19 +77,20 @@ public class AnalysisService {
     private final OrgMapper orgs;
     private final ProductFootprintMapper footprints;
     private final SupplierMapper suppliers;
+    private final SupplierCoverage coverage;
 
     public AnalysisService(DeviceMapper devices, DeviceReadingMapper readings, FactorService factors,
                            AccountingPeriodMapper periods, ProductionValueMapper production,
-                           TotalValueMapper totals, CarbonAssetMapper assets, ProductMapper products,
+                           TotalValueMapper totals, AnnualQuota annualQuota, ProductMapper products,
                            AlertRecordMapper alerts, RetrofitMapper retrofits, ReportMapper reports,
-                           OrgMapper orgs, ProductFootprintMapper footprints, SupplierMapper suppliers) {
+                           OrgMapper orgs, ProductFootprintMapper footprints, SupplierMapper suppliers, SupplierCoverage coverage) {
         this.devices = devices;
         this.readings = readings;
         this.factors = factors;
         this.periods = periods;
         this.production = production;
         this.totals = totals;
-        this.assets = assets;
+        this.annualQuota = annualQuota;
         this.products = products;
         this.alerts = alerts;
         this.retrofits = retrofits;
@@ -99,13 +98,14 @@ public class AnalysisService {
         this.orgs = orgs;
         this.footprints = footprints;
         this.suppliers = suppliers;
+        this.coverage = coverage;
     }
 
     /* ==================== 1. 能耗查询 ==================== */
 
     public AnalysisDtos.View energyConsumption(String from, String to) {
         Range range = range(from, to);
-        Stats s = stats(range);
+        Stats s = new Stats(range, true);
         BigDecimal total = s.totalTce;
 
         List<AnalysisDtos.Series> series = new ArrayList<>();
@@ -148,7 +148,9 @@ public class AnalysisService {
                 new AnalysisDtos.Column("unit", "单位", "text"),
                 new AnalysisDtos.Column("tce", "折标煤(tce)", "number"),
                 new AnalysisDtos.Column("share", "占比(%)", "number")), rows);
-        return new AnalysisDtos.View(kpis, series, table, null);
+        return new AnalysisDtos.View(kpis, series, table, null, null, range.months().stream()
+                .map(m -> new AnalysisDtos.ReadingCoverage(m.toString(), s.included.getOrDefault(m, 0),
+                        s.excluded.getOrDefault(m, 0), s.latest.get(m))).toList());
     }
 
     /* ==================== 2. 碳排放查询 ==================== */
@@ -430,7 +432,8 @@ public class AnalysisService {
                     undone.size() + " 个项目未完成：" + String.join("、",
                             undone.stream().map(Retrofit::getName).limit(3).toList()), "低", "按期完成后可形成实际节能量");
         }
-        BigDecimal quota = quotaTotal(range.to().getYear());
+        AnnualQuota.Basis basis = annualQuota.forYear(range.to().getYear());
+        BigDecimal quota = basis.total();
         Stats yearStats = stats(new Range(YearMonth.of(range.to().getYear(), 1), YearMonth.of(range.to().getYear(), 12)));
         BigDecimal usage = EnergyMath.ratio(yearStats.totalEmission, quota);
         if (quota.signum() > 0 && usage.compareTo(new BigDecimal("80")) > 0) {
@@ -451,7 +454,7 @@ public class AnalysisService {
                 new AnalysisDtos.Kpi("高优先级", String.valueOf(high.size()), "条", "需本月处理"),
                 new AnalysisDtos.Kpi("覆盖品种", String.valueOf(s.byFuel.size()), "种", "参与折标"),
                 new AnalysisDtos.Kpi("配额使用率", quota.signum() == 0 ? "—" : usage.toPlainString(), "%",
-                        "年度累计排放")
+                        range.to().getYear() + " · " + basis.label())
         );
         AnalysisDtos.Table table = new AnalysisDtos.Table("策略建议", List.of(
                 new AnalysisDtos.Column("title", "建议", "text"),
@@ -466,8 +469,10 @@ public class AnalysisService {
     public AnalysisDtos.View quota(Integer year) {
         int y = year == null ? YearMonth.now().getYear() : year;
         Stats s = stats(new Range(YearMonth.of(y, 1), YearMonth.of(y, 12)));
-        BigDecimal quota = quotaTotal(y);
+        AnnualQuota.Basis basis = annualQuota.forYear(y);
+        BigDecimal quota = basis.total();
         BigDecimal usage = EnergyMath.ratio(s.totalEmission, quota);
+        boolean available = basis.registered() != null || basis.estimated() != null;
         BigDecimal remaining = quota.subtract(s.totalEmission);
         BigDecimal next = quota.multiply(new BigDecimal("0.943")).setScale(0, RoundingMode.HALF_UP);
 
@@ -486,35 +491,38 @@ public class AnalysisService {
             Map<String, Object> r = new LinkedHashMap<>();
             r.put("period", ym.toString());
             r.put("emission", scale(e, 2));
-            r.put("quota", monthlyQuota);
-            r.put("gap", scale(monthlyQuota.subtract(e), 2));
+            r.put("quota", available ? monthlyQuota : null);
+            r.put("gap", available ? scale(monthlyQuota.subtract(e), 2) : null);
             rows.add(r);
         }
 
         List<AnalysisDtos.Series> series = List.of(
                 new AnalysisDtos.Series("月度排放", "bar", "tCO2e", labels, emissionSeries),
-                new AnalysisDtos.Series("月度配额(均摊)", "line", "tCO2e", labels, quotaSeries));
+                new AnalysisDtos.Series("月度配额(均摊测算)", "line", "tCO2e", labels, quotaSeries));
+        if (!available) series = List.of(series.get(0));
         List<AnalysisDtos.Kpi> kpis = List.of(
-                new AnalysisDtos.Kpi("碳排放配额", fmt(quota, 2), "tCO2e", y + " 年度"),
+                new AnalysisDtos.Kpi("碳排放配额", available ? fmt(quota, 2) : "—", "tCO2e", y + " · " + basis.label()),
                 new AnalysisDtos.Kpi("已排放", fmt(s.totalEmission, 2), "tCO2e", "截至 " + lastMonth + " 月"),
                 new AnalysisDtos.Kpi("配额使用率", quota.signum() == 0 ? "—" : usage.toPlainString(), "%",
-                        "剩余 " + fmt(remaining, 2)),
-                new AnalysisDtos.Kpi("预计下年度配额", fmt(next, 0), "tCO2e", "按基准年下降 5.7%")
+                        available ? "剩余 " + fmt(remaining, 2) : "暂无可用配额依据"),
+                new AnalysisDtos.Kpi("下年度配额测算", available ? fmt(next, 0) : "—", "tCO₂e", "假设较本年度下降 5.7%")
         );
         AnalysisDtos.Table table = new AnalysisDtos.Table("配额与排放", List.of(
                 new AnalysisDtos.Column("period", "月份", "text"),
                 new AnalysisDtos.Column("emission", "排放量(tCO2e)", "number"),
-                new AnalysisDtos.Column("quota", "月度配额(tCO2e)", "number"),
+                new AnalysisDtos.Column("quota", "月均测算配额(tCO2e)", "number"),
                 new AnalysisDtos.Column("gap", "余量(tCO2e)", "number")), rows);
-        return new AnalysisDtos.View(kpis, series, table, null);
+        return new AnalysisDtos.View(kpis, series, table, null, new AnalysisDtos.QuotaBasis(
+                y, basis.registered(), basis.estimated(), basis.difference()));
     }
 
     /* ==================== 7. 碳足迹分析 ==================== */
 
-    public AnalysisDtos.View footprintAnalysis(Long productId, String product, Integer year) {
+    public AnalysisDtos.View footprintAnalysis(Long productId, String product, Integer year, Long footprintId) {
         List<ProductFootprint> list = footprints.selectList(Wrappers.<ProductFootprint>lambdaQuery()
                 .eq(ProductFootprint::getOrgId, CurrentUser.orgId())
                 .eq(ProductFootprint::getDisabled, 0)
+                .eq(footprintId != null, ProductFootprint::getId, footprintId)
                 .eq(productId != null, ProductFootprint::getProductId, productId)
                 .eq(product != null && !product.isBlank(), ProductFootprint::getName, product)
                 .ge(year != null, ProductFootprint::getDate, year == null ? null : LocalDate.of(year, 1, 1))
@@ -522,7 +530,7 @@ public class AnalysisService {
                 .orderByDesc(ProductFootprint::getDate)
                 .orderByDesc(ProductFootprint::getId));
         if (list.isEmpty()) {
-            boolean filtered = productId != null || (product != null && !product.isBlank()) || year != null;
+            boolean filtered = footprintId != null || productId != null || (product != null && !product.isBlank()) || year != null;
             if (filtered) return emptyFootprintView();
             throw BizException.notFound("暂无产品足迹数据");
         }
@@ -533,10 +541,10 @@ public class AnalysisService {
         BigDecimal make = nz(latest.getStageMake());
         BigDecimal stageSum = raw.add(transport).add(make);
 
-        boolean allProducts = productId == null && (product == null || product.isBlank());
+        boolean allProducts = footprintId == null && productId == null && (product == null || product.isBlank());
         List<AnalysisDtos.Kpi> kpis = List.of(
-                new AnalysisDtos.Kpi("产品", allProducts ? "全部" : latest.getName(), "",
-                        allProducts ? "全部产品 · " + list.size() + " 条记录" : "最近核算 " + latest.getDate()),
+                new AnalysisDtos.Kpi("当前记录", latest.getName(), "",
+                        (footprintId == null ? "最近一笔 " : "已选 ") + "#" + latest.getId() + " · " + latest.getDate()),
                 new AnalysisDtos.Kpi("碳足迹值", fmt(latest.getFootprint(), 4),
                         "tCO2e/" + latest.getUnit(), latest.getBoundary()),
                 new AnalysisDtos.Kpi("阶段合计", fmt(stageSum, 4), "tCO2e/" + latest.getUnit(),
@@ -550,6 +558,7 @@ public class AnalysisService {
                 List.of(scale(raw, 4), scale(transport, 4), scale(make, 4))));
         List<Map<String, Object>> rows = list.stream().map(f -> {
             Map<String, Object> r = new LinkedHashMap<>();
+            r.put("id", f.getId());
             r.put("date", f.getDate() == null ? "" : f.getDate().toString());
             r.put("product", f.getName());
             r.put("qty", scale(f.getQty(), 2));
@@ -604,8 +613,8 @@ public class AnalysisService {
         final Set<Long> scopeIds = scope;
 
         Comparator<Supplier> order = Comparator
-                .comparing((Supplier s) -> s.getFootprint() == null ? BigDecimal.ZERO : s.getFootprint())
-                .reversed()
+                .comparing(Supplier::getFpUnit, Comparator.nullsLast(String::compareTo))
+                .thenComparing(Supplier::getTarget, Comparator.nullsLast(String::compareTo))
                 .thenComparing(s -> s.getSort() == null ? 0 : s.getSort())
                 .thenComparing(Supplier::getId);
         List<Supplier> list = all.stream()
@@ -618,27 +627,9 @@ public class AnalysisService {
             throw BizException.notFound("暂无供应链足迹数据");
         }
 
-        BigDecimal total = list.stream().map(Supplier::getFootprint).filter(Objects::nonNull)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-        Supplier top = list.get(0);
-        long level1 = list.stream().filter(s -> "一级".equals(s.getLevel())).count();
-        long deeper = list.size() - level1;
-
-        List<AnalysisDtos.Kpi> kpis = List.of(
-                new AnalysisDtos.Kpi("供应商", String.valueOf(list.size()), "家", "有足迹数据"),
-                new AnalysisDtos.Kpi("足迹总量", fmt(total, 4), "tCO2e",
-                        "按 " + list.size() + " 家供应商足迹求和"),
-                new AnalysisDtos.Kpi("最高足迹", top.getName(), "",
-                        fmt(top.getFootprint(), 4) + " " + top.getFpUnit()),
-                new AnalysisDtos.Kpi("一级供应商", String.valueOf(level1), "家", "二级及以下 " + deeper + " 家")
-        );
-        List<Supplier> top8 = list.stream().limit(8).toList();
-        // 图表只画前 8 家，KPI 按全量求和：名称里带 Top 8，避免口径误读
-        String seriesName = list.size() > 8 ? "供应商碳足迹（Top 8）" : "供应商碳足迹";
-        List<AnalysisDtos.Series> series = List.of(new AnalysisDtos.Series(
-                seriesName, "bar", "tCO2e/单位",
-                top8.stream().map(Supplier::getName).toList(),
-                top8.stream().map(s -> scale(s.getFootprint(), 4)).toList()));
+        Map<Long, Integer> approved = coverage.approved(year);
+        List<AnalysisDtos.Kpi> kpis = SupplierCoverage.summary(list, approved);
+        List<AnalysisDtos.Series> series = List.of();
         List<Map<String, Object>> rows = list.stream().map(s -> {
             Map<String, Object> r = new LinkedHashMap<>();
             // 图表用的父子标识，列定义里不展示
@@ -647,7 +638,9 @@ public class AnalysisService {
             r.put("supplier", s.getName());
             r.put("path", supplierPath(s, byId));
             r.put("product", s.getProduct());
-            r.put("footprint", scale(s.getFootprint(), 4));
+            r.put("footprint", s.getFootprint() == null ? null : scale(s.getFootprint(), 4));
+            r.put("boundary", s.getTarget());
+            r.put("approvedCount", approved.getOrDefault(s.getId(), 0));
             r.put("unit", s.getFpUnit());
             r.put("level", s.getLevel());
             r.put("date", s.getDate() == null ? "" : s.getDate().toString());
@@ -659,6 +652,8 @@ public class AnalysisService {
                 new AnalysisDtos.Column("product", "供应产品", "text"),
                 new AnalysisDtos.Column("footprint", "碳足迹", "number"),
                 new AnalysisDtos.Column("unit", "单位", "text"),
+                new AnalysisDtos.Column("boundary", "核算范围", "text"),
+                new AnalysisDtos.Column("approvedCount", "已核查采集记录数", "number"),
                 new AnalysisDtos.Column("level", "层级", "text"),
                 new AnalysisDtos.Column("date", "核算日期", "text")), rows);
         return new AnalysisDtos.View(kpis, series, table, null);
@@ -719,7 +714,8 @@ public class AnalysisService {
         Stats s = stats(new Range(YearMonth.of(y, 1), YearMonth.of(y, 12)));
         Stats lastYear = stats(new Range(YearMonth.of(y - 1, 1), YearMonth.of(y - 1, 12)));
         BigDecimal output = outputValue(String.valueOf(y));
-        BigDecimal quota = quotaTotal(y);
+        AnnualQuota.Basis basis = annualQuota.forYear(y);
+        BigDecimal quota = basis.total();
         BigDecimal usage = EnergyMath.ratio(s.totalEmission, quota);
         BigDecimal intensity = output.signum() == 0 ? BigDecimal.ZERO
                 : s.totalEmission.divide(output, 4, RoundingMode.HALF_UP);
@@ -783,13 +779,15 @@ public class AnalysisService {
                 new AnalysisDtos.Kpi("单位产值碳排放", fmt(intensity, 4), "tCO2e/万元",
                         "产值 " + fmt(output, 2) + " 万元"),
                 new AnalysisDtos.Kpi("配额使用率", quota.signum() == 0 ? "—" : usage.toPlainString(), "%",
-                        "配额 " + fmt(quota, 2) + " tCO2e")
+                        basis.label() + (basis.registered() == null && basis.estimated() == null ? "" : " · " + fmt(quota, 2) + " tCO2e"))
         );
         AnalysisDtos.Quota quotaView = new AnalysisDtos.Quota(scale(quota, 2),
                 scale(s.totalEmission, 2), usage, scale(quota.subtract(s.totalEmission), 2));
         return new AnalysisDtos.Overview(CurrentUser.orgId(),
                 org == null ? "" : org.getName(), org == null ? "" : org.getShortName(),
-                y, kpis, monthly, todos.stream().limit(5).toList(), alertBriefs, quotaView);
+                y, kpis, monthly, todos.stream().limit(5).toList(), alertBriefs, quotaView,
+                change(s.totalTce, lastYear.totalTce), change(s.totalEmission, lastYear.totalEmission),
+                lastYear.totalTce, lastYear.totalEmission);
     }
 
     /* ==================== 内部：聚合 ==================== */
@@ -810,21 +808,6 @@ public class AnalysisService {
         if (l2 != null && intensity.compareTo(l2) <= 0) return "2级";
         if (l3 != null && intensity.compareTo(l3) <= 0) return "3级";
         return "待改进";
-    }
-
-    private BigDecimal quotaTotal(int year) {
-        List<CarbonAsset> list = assets.selectList(Wrappers.<CarbonAsset>lambdaQuery()
-                .eq(CarbonAsset::getOrgId, CurrentUser.orgId())
-                .eq(CarbonAsset::getDisabled, 0)
-                .eq(CarbonAsset::getAssetYear, year));
-        BigDecimal quota = list.stream()
-                .filter(a -> a.getName() != null && a.getName().contains("碳配额"))
-                .map(CarbonAsset::getQty).filter(Objects::nonNull)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-        if (quota.signum() > 0) return quota;
-        return list.stream().filter(a -> "配额资产".equals(a.getType()))
-                .map(CarbonAsset::getQty).filter(Objects::nonNull)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
     private BigDecimal outputValue(String year) {
@@ -870,7 +853,7 @@ public class AnalysisService {
     }
 
     private Stats stats(Range range) {
-        return new Stats(range);
+        return new Stats(range, false);
     }
 
     private final class Stats {
@@ -884,19 +867,29 @@ public class AnalysisService {
         BigDecimal scope1 = BigDecimal.ZERO;
         BigDecimal scope2 = BigDecimal.ZERO;
 
-        Stats(Range range) {
+        final Map<YearMonth, Integer> included = new HashMap<>(), excluded = new HashMap<>();
+        final Map<YearMonth, String> latest = new HashMap<>();
+
+        Stats(Range range, boolean trace) {
             this.range = range;
             AnalysisService.this.devices.selectList(Wrappers.<Device>lambdaQuery()
                             .eq(Device::getOrgId, CurrentUser.orgId()))
                     .forEach(d -> devices.put(d.getId(), d));
             this.readings = AnalysisService.this.readings.selectList(AnalysisSupport.readingQuery(CurrentUser.orgId(), range)
-                    .eq(DeviceReading::getStatus, AnalysisSupport.NORMAL_READING)
+                    .eq(!trace, DeviceReading::getStatus, AnalysisSupport.NORMAL_READING)
                     .orderByAsc(DeviceReading::getTs));
 
             Map<String, EmissionFactor> factorCache = new HashMap<>();
             for (DeviceReading r : readings) {
                 Device d = devices.get(r.getDeviceId());
-                if (d == null || !EnergyMath.supported(d.getEnergyType())) continue;
+                boolean valid = AnalysisSupport.NORMAL_READING.equals(r.getStatus())
+                        && d != null && EnergyMath.supported(d.getEnergyType());
+                if (trace) {
+                    YearMonth period = YearMonth.from(r.getTs());
+                    (valid ? included : excluded).merge(period, 1, Integer::sum);
+                    if (valid) latest.put(period, r.getTs().toString());
+                }
+                if (!valid) continue;
                 String fuel = d.getEnergyType();
                 BigDecimal activity = EnergyMath.activity(r);
                 BigDecimal tce = EnergyMath.tce(fuel, activity);
@@ -980,10 +973,14 @@ public class AnalysisService {
         return r;
     }
 
+    private BigDecimal change(BigDecimal now, BigDecimal before) {
+        if (before == null || before.signum() == 0) return null;
+        return now.subtract(before).multiply(HUNDRED).divide(before, 1, RoundingMode.HALF_UP);
+    }
+
     private String yoy(BigDecimal now, BigDecimal before) {
-        if (before == null || before.signum() == 0) return "无上年同期数据";
-        BigDecimal pct = now.subtract(before).multiply(HUNDRED).divide(before, 1, RoundingMode.HALF_UP);
-        return "较上年同期 " + (pct.signum() >= 0 ? "+" : "") + pct + "%";
+        BigDecimal pct = change(now, before);
+        return pct == null ? "无可比基期" : "较上年同期 " + (pct.signum() > 0 ? "+" : "") + pct + "%";
     }
 
     private BigDecimal scale(BigDecimal v, int digits) {

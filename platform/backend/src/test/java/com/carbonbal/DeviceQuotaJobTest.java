@@ -2,12 +2,15 @@ package com.carbonbal;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.BooleanNode;
+import com.carbonbal.job.ScheduledJobs;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -21,6 +24,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class DeviceQuotaJobTest extends ApiTestSupport {
 
+    @Autowired private ScheduledJobs jobs;
     private static Long deviceId;
     private static Long quotaId;
 
@@ -157,6 +161,25 @@ class DeviceQuotaJobTest extends ApiTestSupport {
         Resp r = call(get("/api/health"), null, null);
         assertThat(r.http()).isEqualTo(200);
         assertThat(r.body().path("db").asText()).isEqualTo("UP");
+    }
+
+    @Test
+    @Order(7)
+    @Transactional
+    void monthlyReportsWaitForSubmissionAndAreIdempotent() throws Exception {
+        String period = "2024-01";
+        String admin = login("admin", "Admin@2026!Pass");
+        jdbc.update("insert into accounting_period(org_id,period,status,total,calc_version) values (1,?,'calculated',25,1)", period);
+        long testMeter = jdbc.queryForObject("select min(id) from device where org_id=1 and energy_type='外购电力'", Long.class);
+        jdbc.update("""
+                insert into device_reading(org_id,device_id,ts,qty,unit,rate,source,status,created_by)
+                values (1,?,? ,100,'MWh',1,'手工','正常','TST-月报')
+                """, testMeter, java.sql.Timestamp.valueOf("2024-01-12 10:00:00"));
+        assertThat(jobs.monthlyFor(1L, period)).isZero();
+        var sent = call(post("/api/accounting-periods/" + period + "/submit"), admin, Map.of("version", 0));
+        assertThat(sent.http()).isEqualTo(200);
+        assertThat(jobs.monthlyFor(1L, period)).isEqualTo(2);
+        assertThat(jobs.monthlyFor(1L, period)).isZero();
     }
 
     @Test

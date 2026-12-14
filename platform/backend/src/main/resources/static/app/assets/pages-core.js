@@ -36,34 +36,43 @@
       ${grid}<path d="${area}" fill="url(#ag)"/><path d="${line}" fill="none" stroke="${color}" stroke-width="2"/>${dots}${labels}</svg>`;
   }
 
+  function annualChange(value, base, unit) {
+    if (value == null || !Number.isFinite(Number(value))) return '<span>无可比基期</span>';
+    const pct = Number(value);
+    const direction = pct > 0 ? 'up' : pct < 0 ? 'down' : '';
+    const label = pct > 0 ? '▲ 增加' : pct < 0 ? '▼ 减少' : '持平';
+    return `<span class="delta ${direction}">${label} ${Math.abs(pct)}%</span>
+      <span>上年全年${base == null ? '' : ' ' + num(base, 2) + ' ' + unit}</span>`;
+  }
+
   route('/home', {
     title: '首页', group: '',
     render() {
       const k = DB.kpi;
-      const now = new Date();
+      const now = new Date(DB.refreshedAt || Date.now());
       const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
       const empt = (iconName, text) => `<div class="tb-empty" style="padding:34px 12px">${icon(iconName)}<div>${text}</div></div>`;
       return `<div class="page">
         <section class="card" style="margin-bottom:13px"><div class="card-body between" style="gap:14px">
           <div><h1 class="page-title" style="font-size:19px;margin:0 0 4px">欢迎使用，能碳管理平台</h1>
-            <div class="small muted">${stamp}${DB.org.expireAt ? '　账户有效期：' + esc(DB.org.expireAt) : ''}</div></div>
+            <div class="small muted">数据刷新于 ${stamp}${DB.org.expireAt ? '　账户有效期：' + esc(DB.org.expireAt) : ''}</div></div>
           <div class="page-actions"><button class="btn" id="btn-refresh">${icon('refresh', 15)} 刷新</button></div>
         </div></section>
 
         <div class="grid grid-2" style="margin-bottom:13px">
           <div class="kpi"><div class="kpi-label">${thisYear()}年综合能耗(tce)</div>
             <div class="kpi-value">${num(k.energy, 2)}<small>tce</small></div>
-            <div class="kpi-foot"><span class="delta down">▼ ${Math.abs(k.energyYoY)}%</span><span>较上年同期</span></div></div>
+            <div class="kpi-foot">${annualChange(k.energyYoY, k.priorEnergy, 'tce')}</div></div>
           <div class="kpi"><div class="kpi-label">${thisYear()}年碳排放总量(tCO₂e)</div>
             <div class="kpi-value">${num(k.emission, 2)}<small>tCO₂e</small></div>
-            <div class="kpi-foot"><span class="delta down">▼ ${Math.abs(k.emissionYoY)}%</span><span>较上年同期</span></div></div>
+            <div class="kpi-foot">${annualChange(k.emissionYoY, k.priorEmission, 'tCO₂e')}</div></div>
         </div>
 
         <div class="grid grid-home" style="gap:13px">
           <div class="stack" style="gap:13px">
-            <section class="card"><div class="card-head"><h2 class="card-title">近12月能源消费量(tce)</h2></div>
+            <section class="card"><div class="card-head"><h2 class="card-title">本年度月度能源消费量(tce)</h2></div>
               <div class="card-body">${barChart(DB.monthly, 'energy', '#0c5a44', 'tce')}</div></section>
-            <section class="card"><div class="card-head"><h2 class="card-title">近12月碳排放量(tCO₂e)</h2></div>
+            <section class="card"><div class="card-head"><h2 class="card-title">本年度月度碳排放量(tCO₂e)</h2></div>
               <div class="card-body">${areaChart(DB.monthly, 'emission')}</div></section>
           </div>
           <div class="stack" style="gap:13px">
@@ -73,7 +82,7 @@
                 ${DB.todos.length ? DB.todos.map(t => `<div class="between" style="padding:9px 0;border-bottom:1px dashed var(--line)">
                   <div style="min-width:0"><div style="font-size:13px;font-weight:600">${esc(t.title)}</div>
                     <div class="small muted">${esc(t.meta)}</div></div>
-                  <button class="btn btn-sm" data-todo="${t.route}">${esc(t.action)}</button></div>`).join('') : empt('check', '暂无待办通知')}
+                  <button class="btn btn-sm" data-todo="${esc(t.route)}" data-month="${t.title.match(/^\d{4}-(?:0[1-9]|1[0-2])\b/)?.[0] || ''}">${esc(t.action)}</button></div>`).join('') : empt('check', '暂无待办通知')}
               </div></section>
             <section class="card"><div class="card-head"><h2 class="card-title">预警记录</h2>
                 <a class="right small" href="#/common-warning/record/list">查看全部</a></div>
@@ -91,7 +100,10 @@
         try { await CarbonAPI.refresh(); }
         finally { done(); }
       };
-      $$('[data-todo]').forEach(b => b.onclick = () => go(b.dataset.todo));
+      $$('[data-todo]').forEach(b => b.onclick = () => {
+        const {todo, month} = b.dataset;
+        go(todo + (month && /calculation-complete|calculation-report/.test(todo) ? '?from=' + month + '&to=' + month : ''));
+      });
     }
   });
 
@@ -106,7 +118,7 @@
       body: `<form id="org-form"><div class="grid grid-2" style="gap:0 14px">
         <div class="field"><label class="req">企业名称</label><input class="input" name="name" value="${esc(v.name || '')}"></div>
         ${f('shortName', '企业简称')}
-        <div class="field"><label class="req">统一社会信用代码</label><input class="input" name="code" value="${esc(v.code || '')}"></div>
+        <div class="field"><label class="req">企业编码</label><input class="input" name="code" value="${esc(v.code || '')}"></div>
         ${f('orgType', '企业类型')}${f('legalPerson', '法定代表人')}${f('regDate', '注册日期', 'date')}
         ${f('regCapital', '注册资本')}${f('industry', '所属行业')}${f('scale', '企业规模')}${f('region', '所在地区')}
         ${f('contact', '联系人')}${f('phone', '联系人电话')}${f('email', '联系人邮箱', 'email')}
@@ -117,7 +129,7 @@
       onMount(wrap, close) {
         wrap.querySelector('#org-save').onclick = async (e) => {
           const d = Object.fromEntries(new FormData(wrap.querySelector('#org-form')));
-          if (!d.name || !d.code) { toast('err', '企业名称与统一社会信用代码必填'); return; }
+          if (!d.name || !d.code) { toast('err', '企业名称与企业编码必填'); return; }
           const done = busy(e.currentTarget, '保存中');
           try {
             const body = Object.assign({}, d, {
@@ -140,7 +152,7 @@
       const v = (k) => (a ? (a[k] == null ? '' : a[k]) : (o[k] == null ? '' : o[k]));
       const rows = [
         ['企业名称', v('name')], ['企业简称', a ? v('shortName') : v('short')],
-        ['企业类型', v('orgType')], ['统一社会信用代码', v('code')],
+        ['企业类型', v('orgType')], ['企业编码', v('code')], ['统一社会信用代码', '待核实（无独立登记字段）'],
         ['法定代表人', v('legalPerson')], ['注册日期', v('regDate')],
         ['注册资本', v('regCapital')], ['所属行业', v('industry')],
         ['企业规模', v('scale')], ['所在地区', v('region')],
@@ -150,12 +162,12 @@
       const canEdit = (CarbonAPI.me() && CarbonAPI.me().role === 'admin');
       return `<div class="page">
         <div class="page-head"><div><h1 class="page-title">企业信息</h1>
-          <p class="page-desc">企业档案由平台管理员维护；其他成员只读</p></div>
+          <p class="page-desc">${canEdit ? '你可编辑企业档案，企业编码用于识别企业。' : '当前账号只读，如需更新请联系企业管理员。'}</p></div>
           ${canEdit ? `<div class="page-actions"><button class="btn btn-primary" id="org-edit">${icon('gear', 15)} 编辑</button></div>` : ''}</div>
         <section class="card"><div class="card-head"><h2 class="card-title">企业信息</h2>
           <span class="tag tag-muted">${canEdit ? '可编辑' : '只读'}</span></div>
           <div class="table-wrap"><table class="tb detail">
-            <tbody>${rows.map(([k, val]) => `<tr><th style="width:180px;background:#f8fafb">${esc(k)}</th><td>${esc(val || '—')}</td></tr>`).join('')}</tbody>
+            <tbody>${rows.map(([k, val], i) => `${[0, 7, 11].includes(i) ? `<tr><th colspan="2">${i === 0 ? "企业身份" : i === 7 ? "经营信息" : "联系方式与说明"}</th></tr>` : ""}<tr><th style="width:180px;background:#f8fafb">${esc(k)}</th><td>${esc(val || '—')}</td></tr>`).join('')}</tbody>
           </table></div>
         </section></div>`;
     },
@@ -264,17 +276,17 @@
       <th>温室气体单位</th>
       <th>能源量</th>
       <th>能源单位</th>
-      <th>核算标准名称</th><th>核算标准简称</th><th>核算标准编码</th><th>企业</th>
+      <th>核算标准</th><th>企业</th>
       <th style="width:120px">操作</th></tr></thead>
       <tbody>${rows.length ? rows.map(r => `<tr>
-        <td><b>${r.period}</b><div class="small muted">${r.id}</div></td>
-        <td>${stTag(acStatus(r))}</td>
+        <td><b>${r.period}</b><div class="small muted">${r.id} · ${r.calcVersion ? 'v' + r.calcVersion : '未核算'}</div></td>
+        <td>${stTag(acStatus(r))}<div class="small muted">${({draft:'待核算',calculated:'待提交，重算生成新版本',submitted:'待复核',reviewed:'待批准',approved:'可锁定，锁定后禁止修改',locked:'修改需先申请解锁'})[acStatus(r)] || '待核实'}</div></td>
         <td class="num"><b>${num(r.total, 1)}</b></td><td>tCO₂e</td>
         <td class="num">${num(r.energy, 1)}</td><td>tce</td>
-        <td>GB/T 32151.9-2024 工业其他行业</td><td>GB/T 32151.9</td><td>GB/T32151.9-2024</td>
+        <td><details><summary>GB/T 32151.9</summary>GB/T 32151.9-2024 工业其他行业</details></td>
         <td>${esc(DB.org.short)}</td>
         <td class="actions">${acActions(r)}</td>
-      </tr>`).join('') : `<tr><td colspan="11"><div class="tb-empty">${icon('ledger')}<div>没有匹配的核算记录</div><div class="small">试试清空筛选条件</div></div></td></tr>`}</tbody></table></div>
+      </tr>`).join('') : `<tr><td colspan="9"><div class="tb-empty">${icon('ledger')}<div>没有匹配的核算记录</div><div class="small">试试清空筛选条件</div></div></td></tr>`}</tbody></table></div>
       ${pager(all.length, acState.page, acState.size)}`;
   }
 
@@ -343,7 +355,7 @@
       modal({
         title: '解锁 · ' + r.period, width: 460,
         body: `<div class="field"><label class="req">解锁原因</label><textarea class="input" id="ac-reason" rows="3" placeholder="解锁会记入审计，请说明原因"></textarea><div class="err-msg"></div></div>
-          <div class="small muted">锁定期间禁止任何写入，解锁后重新开放。</div>`,
+          <div class="small muted">${r.period} 解锁后重新开放，预算实际与预测可能暂缺，须重新核算并批准。历史报告保留原版本。</div>`,
         foot: `<button class="btn" data-close>取消</button><button class="btn btn-primary" id="ac-unlock-ok">确认解锁</button>`,
         onMount(wrap, close) {
           wrap.querySelector('#ac-unlock-ok').onclick = async (e) => {
@@ -416,12 +428,14 @@
   route('/carbon-computation/calculation-complete/list', {
     title: '碳排放核算', group: '碳排放核算',
     render() {
+      const linked = UI.linkedMonths();
+      if (linked) Object.assign(acState, linked, {kw:'', status:'', page:1});
       acState.rows = DB.accounting.slice();
       return `<div class="page">
         <div class="page-head"><div><h1 class="page-title">碳排放核算</h1>
           <p class="page-desc">按核算期间归集范围一/范围二排放，提交后进入复核流程</p></div>
           <div class="page-actions">
-          <button class="btn btn-primary" id="ac-new">${icon('plus', 15)} 新建</button></div></div>
+          <button class="btn btn-primary" id="ac-new">${icon('plus', 15)} 选择月份并核算</button></div></div>
         <section class="card" style="margin-bottom:13px"><div class="card-body"><div class="filters">
           <div class="field" style="min-width:236px" data-acrange><label>核算日期</label>${UI.rangePicker({ mode: 'month', from: acState.from, to: acState.to, ph: '开始月份 ~ 结束月份' })}</div>
           <div class="field"><label for="ac-status">状态</label><select class="select" id="ac-status"><option value="">全部</option>${Object.entries(acStatuses).map(([value, entry]) =>
@@ -449,6 +463,7 @@
         const box = $('#view').querySelector('[data-acrange] [data-rp]');
         if (box) { box.dataset.from = ''; box.dataset.to = ''; box.querySelector('input').value = ''; }
         $('#ac-status').value = '';
+        if (UI.linkedMonths()) history.replaceState(history.state, '', '#' + state.route);
         acState.kw = ''; acState.from = ''; acState.to = ''; acState.status = ''; acState.page = 1; acState.sel.clear(); acRefresh($('#ac-table'));
       };
       $('#ac-new').onclick = () => acForm();
@@ -495,9 +510,14 @@
       const sel = qState.sel;
       return `<div class="page">
         <div class="page-head"><div><h1 class="page-title">${qTitle}</h1>
-          <p class="page-desc">年度配额分配、履约进度与下年度预测量</p></div></div>
+          <p class="page-desc">按月对照用能、碳排放预算与实际，另行维护履约配额</p></div></div>
+        <div class="toolbar" style="flex-wrap:wrap;margin-bottom:13px">
+          ${[['forecast','滚动预测'],['filters','执行对比'],['adjustments','调整审批'],['scopes','预算分解'],['annual','年度履约配额']]
+            .map(([key, title]) => `<button type="button" class="btn btn-sm" data-q-jump="${key}">${title}</button>`).join('')}
+        </div>
+        ${EnergyOperations.shell('budgets', '月度预算与执行对比')}
 
-        <section class="card" style="margin-bottom:13px"><div class="card-body"><div class="filters">
+        <section class="card" style="margin-bottom:13px"><div class="card-head"><h2 class="card-title" data-budget-annual>年度履约配额</h2></div><div class="card-body"><div class="filters">
           <div class="field" style="min-width:236px" data-qrange><label>年度</label>${UI.rangePicker({ mode: 'year', from: from ? String(from) : '', to: to ? String(to) : '', ph: '开始年份 ~ 结束年份' })}</div>
           <div class="field"><label>&nbsp;</label><div class="toolbar">
             <button class="btn btn-primary" id="q-search">查询</button><button class="btn" id="q-reset">重置</button></div></div>
@@ -529,6 +549,14 @@
       </div>`;
     },
     mount(root) {
+      root.querySelectorAll('[data-q-jump]').forEach(btn => btn.onclick = () => {
+        const target = root.querySelector('[data-budget-' + btn.dataset.qJump + ']');
+        if (!target) return toast('warn', '请先确认预算数据已加载');
+        target.tabIndex = -1;
+        target.focus({preventScroll:true});
+        target.scrollIntoView({block:'start'});
+      });
+      EnergyOperations.mount(root.querySelector('[data-energy-operations="budgets"]'), 'budgets');
       if (!qState.rows && !qState.loading) {
         qState.loading = true;
         CarbonAPI.request('GET', '/quota-years').then(list => {
@@ -671,9 +699,9 @@
     title: '碳足迹核算', group: '碳足迹管理',
     render() {
       const list = DB.footprint || [];
-      const p = list.find(x => x.id === fpState.pid) || list[0];
       const kw = fpState.kw || '';
       const rows = list.filter(x => (!kw || (x.name + x.id).toLowerCase().includes(kw.toLowerCase())) && (!fpState.boundary || x.boundary === fpState.boundary) && (!fpState.from || String(x.date || '').slice(0, 7) >= fpState.from) && (!fpState.to || String(x.date || '').slice(0, 7) <= fpState.to));
+      const p = rows.find(x => x.id === fpState.pid) || rows[0];
       const sel = fpState.sel;
       return `<div class="page">
         <div class="page-head"><div><h1 class="page-title">碳足迹核算</h1>
@@ -704,9 +732,9 @@
               <span class="small muted right">已选 ${sel.size} 项</span></div>
             <div class="table-wrap"><table class="tb"><thead><tr>
               <th style="width:34px"><input type="checkbox" data-fp-all></th>
-              <th>产品名称</th><th>产品数量</th><th>产品单位</th><th>产品介绍</th><th>碳足迹值</th><th>碳足迹单位</th>
+              <th>产品名称</th><th>本批数量</th><th>产品单位</th><th>产品介绍</th><th>单位产品原足迹</th><th>碳足迹单位</th>
               <th>碳足迹日期</th><th>核算边界</th><th>备注</th><th>企业</th><th style="width:130px">操作</th></tr></thead>
-              <tbody>${rows.map(x => `<tr class="${x.id === fpState.pid ? 'selected' : ''}" data-pick="${x.id}" style="cursor:pointer">
+              <tbody>${rows.map(x => `<tr class="${x.id === p?.id ? 'selected' : ''}" data-pick="${x.id}" style="cursor:pointer">
                 <td><input type="checkbox" data-fp-check="${x.id}" ${sel.has(x.id) ? 'checked' : ''}></td>
                 <td><b>${esc(x.name)}</b><div class="small muted">${x.id}</div></td>
                 <td class="num">${int(x.qty)}</td><td>${x.unit}</td><td class="muted">—</td>
@@ -717,19 +745,26 @@
               </tbody></table></div>
           </section>
 
-          <section class="card"><div class="card-head"><h2 class="card-title">阶段构成</h2><span class="card-sub">${p ? esc(p.name) : '未选择产品'}</span></div>
+          <section class="card"><div class="card-head"><h2 class="card-title">阶段构成</h2><span class="card-sub">${p ? esc([p.name, p.id, p.date, p.boundary].join(' · ')) : '未选择产品'}</span></div>
             <div class="card-body">${p ? `
               ${[['原材料获取', p.stage.raw, '#0f7a5a'], ['运输', p.stage.transport, '#12a374'], ['生产制造', p.stage.make, '#f59e0b']].map(([n, v, c]) => `<div style="margin-bottom:11px">
                 <div class="between small"><span>${n}</span><b class="mono">${Number(v || 0).toFixed(3)} tCO₂e</b></div>
                 <div class="progress" style="margin-top:4px"><i style="width:${p.footprint ? (v / p.footprint * 100).toFixed(1) : 0}%;background:${c}"></i></div></div>`).join('')}
               <div class="hr"></div>
-              <div class="between"><span class="muted">合计（1 ${p.unit}）</span><b class="mono" style="font-size:16px">${Number(p.footprint || 0).toFixed(3)} tCO₂e</b></div>
-              <div class="small muted" style="margin-top:6px">功能单位产品数量：${int(p.qty)} ${p.unit}</div>` : `<div class="tb-empty">${icon('chart')}<div>还没有产品足迹数据</div><div class="small">点右上角「新建」录入</div></div>`}</div></section>
+              <div class="between"><span class="muted">每 1 ${esc(p.unit)} 原足迹</span><b class="mono" style="font-size:16px">${Number(p.footprint || 0).toFixed(3)} tCO₂e</b></div>
+              <div class="small muted" style="margin-top:6px">功能单位产品数量：${int(p.qty)} ${p.unit}</div>` : `<div class="tb-empty">${icon('chart')}<div>${list.length ? '当前筛选下没有产品足迹记录' : '还没有产品足迹数据'}</div></div>`}</div></section>
         </div>
+        <section class="card" style="margin-top:13px">
+          <div class="card-head"><h2 class="card-title">绿电绿证抵扣试算</h2></div>
+          <div class="card-body" data-green-trial-result data-footprint-id="${p?.dbId || ''}" aria-live="polite">${p ? '正在读取试算…' : '请选择已核算的产品记录'}</div></section>
+        <section class="card" style="margin-top:13px">
+          <div class="card-head"><h2 class="card-title">绿电绿证凭证台账</h2></div>
+          <div class="card-body" data-green-ledger aria-live="polite">正在读取凭证…</div></section>
       </div>`;
     },
     mount(root) {
       const sel = fpState.sel;
+      GreenFootprint.mount(root, Number(root.querySelector('[data-green-trial-result]').dataset.footprintId));
       const syncBulk = () => {
         const b = $('#fp-bulk');
         if (b) { b.disabled = sel.size === 0; b.textContent = '批量删除' + (sel.size ? '（' + sel.size + '）' : ''); }
@@ -932,28 +967,45 @@
     },
     energy: {
       path: '/carbon-report/energy-utilization-report/query', title: '能源消费量和强度计算', group: '能碳分析',
-      desc: '能源消费结构、折标煤与能效指标，适用节能审查',
-      analysis: '/analysis/energy-consumption',
+      desc: '核对综合能耗、单位产品、单位产值和单位增加值综合能耗及计算依据',
+      analysis: '/analysis/energy-intensity',
     },
     footprint: {
       path: '/carbon-report/product-footprint-report/query', title: '产品碳足迹报告', group: '报告查询',
-      desc: '按功能单位输出生命周期各阶段排放，适用客户披露',
+      desc: '按记录生成原足迹报告，不含内部绿电绿证试算',
       analysis: '/analysis/footprint',
     },
   };
 
+  function lastClosedDay() {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), 0);
+  }
+
   function reportPeriod() {
     const rp = document.querySelector('#view [data-rp]');
-    const to = rp && rp.dataset.to ? rp.dataset.to : localDate();
+    const to = rp && rp.dataset.to ? rp.dataset.to : localDate(lastClosedDay());
     return to.slice(0, 7);
   }
 
   function reportFootprint() {
     const sel = document.querySelector('#view #r-product');
-    const name = sel ? sel.value : '';
-    if (!name || name === '全部') return null;
-    const list = DB.footprint || [];
-    return list.find(f => f.name === name) || null;
+    const year = document.querySelector('#view #r-year')?.value;
+    return (DB.footprint || []).find(f => String(f.dbId) === sel?.value && (!year || f.date?.startsWith(year + '-'))) || null;
+  }
+
+  function reportScope(kind) {
+    if (kind === 'footprint') {
+      const fp = reportFootprint();
+      return fp ? [fp.name, fp.id, fp.date, fp.boundary, 'tCO₂e/' + fp.unit,
+        fp.missingStages?.length ? '缺少阶段数据 ' + fp.missingStages.join('、') : '三阶段已登记'].join(' · ')
+        : '请选取与年份一致的产品记录后生成，每份报告仅含一条记录。';
+    }
+    const period = reportPeriod();
+    const row = DB.accounting.find(r => r.period === period);
+    return '查询按整月汇总。生成报告取结束月 ' + period + ' · ' +
+      (row ? (acStatuses[acStatus(row)]?.label || '状态待核实') + (row.calcVersion ? ' v' + row.calcVersion : '') : '暂无核算记录') +
+      (kind === 'emission' ? '。因子以该版核算明细为准。' : '。');
   }
 
   const RPT_PALETTE = ['#0f7a5a', '#f59e0b', '#64748b', '#94a3b8', '#cbd5e1'];
@@ -986,8 +1038,19 @@
     const prefer = ['tce', 'emission', 'value', 'amount', 'qty'];
     const nums = cols.filter(c => c.type === 'number' && c.key !== 'share');
     const numCol = prefer.map(k => nums.find(c => c.key === k)).find(Boolean) || nums[0];
-    const bars = numCol ? rows.slice(0, 8).map(r => ({ name: String(r[nameKey] == null ? '' : r[nameKey]), value: Number(r[numCol.key]) || 0, color: '#0f7a5a' })) : [];
+    const bars = numCol ? rows.filter(r => r.fuel !== '合计' && r[numCol.key] != null).slice(0, 8).map(r => ({ name: String(r[nameKey] == null ? '' : r[nameKey]), value: Number(r[numCol.key]) || 0, color: '#0f7a5a' })) : [];
     let html = liveKpis(v);
+    if (list[0]?.name === '阶段构成') {
+      const s = list[0];
+      return html + `<section class="card"><div class="card-head"><h2 class="card-title">阶段构成</h2>
+        <span class="card-sub">当前记录 · ${esc(s.unit)}</span></div><div class="card-body">${hbar(s.labels.map((name, i) =>
+        ({ name, value: s.values[i], color: RPT_PALETTE[i] })), '')}</div></section>`;
+    }
+    if (new Set(list.map(s => s.unit)).size > 1) {
+      return html + list.map((s, i) => `<section class="card"><div class="card-head">
+        <h2 class="card-title">${esc(s.name)} · 月度趋势</h2><span class="card-sub">${esc(s.unit || '单位待核实')}</span></div>
+        <div class="card-body">${multiLine(s.labels, [{ name: s.name, color: RPT_PALETTE[i % 5], values: s.values }])}</div></section>`).join('');
+    }
     if (list.length) {
       const labels = list[0].labels || [];
       html += `<div class="grid grid-2" style="margin-bottom:13px">
@@ -1002,10 +1065,11 @@
 
   function generateFlow(kind) {
     const label = REPORT_DEF[kind].title;
+    const period = kind === 'footprint' ? null : reportPeriod();
     const steps = ['校验数据完整性', '渲染图表与明细', '合成 PDF 文件'];
     let closed = false;
     const m = modal({
-      title: '生成 · ' + label, width: 520,
+      title: '生成 · ' + label + (period ? ' · ' + period : ''), width: 520,
       body: `<div class="between" style="margin-bottom:9px"><span class="small muted" id="gs">准备中…</span><b class="mono" id="gp">0%</b></div>
         <div class="progress"><i id="gb" style="width:0%"></i></div>
         <div class="stack" style="margin-top:14px" id="gsteps">${steps.map((s, i) => `<div class="row small" data-step="${i}" style="color:var(--ink-400)">
@@ -1051,14 +1115,14 @@
           if (kind === 'footprint' && !fp) throw new Error((DB.footprint || []).length ? '请先选择要生成报告的产品' : '还没有产品足迹记录，无法生成');
           meta = await CarbonAPI.request('POST', '/reports', {
             type: kind === 'emission' ? 'carbon' : kind,
-            period: kind === 'footprint' ? null : reportPeriod(),
+            period,
             footprintId: fp ? fp.dbId : null
           });
         } catch (err) {
           setStep(1, 'fail'); stepEl.textContent = '生成失败';
-          res.innerHTML = `<div style="background:var(--danger-100);border:1px solid #f3c7c7;border-radius:10px;padding:12px">
-            <div style="font-weight:650;color:var(--danger-600)">${esc(err.message)}</div>
-            <div class="small" style="color:var(--ink-700)">请确认该期间已完成核算，或换一个期间重试。</div></div>`;
+          if (closed) return;
+          res.innerHTML = `<div role="alert" style="background:var(--danger-100);border:1px solid #f3c7c7;border-radius:10px;padding:12px">
+            <div style="font-weight:650;color:var(--danger-600)">${esc(err.message)}</div></div>`;
           closeBtn.textContent = '关闭';
           return;
         }
@@ -1133,8 +1197,11 @@
 
 
   function reportDateRange(kind) {
-    const linked = kind === 'energy' ? UI.linkedMonths() : null;
-    if (!linked) return { from: thisYear() + '-01-01', to: thisMonth() + '-01' };
+    const linked = UI.linkedMonths();
+    if (!linked) {
+      const end = lastClosedDay();
+      return { from: end.getFullYear() + '-01-01', to: localDate(end) };
+    }
     const [year, month] = linked.to.split('-').map(Number);
     return { from: linked.from + '-01', to: localDate(new Date(year, month, 0)) };
   }
@@ -1144,7 +1211,7 @@
       ? `<div class="field" style="min-width:240px"><label>日期</label>${UI.selectMenu({ id: 'r-year', options: yearOptions() })}</div>`
       : `<div class="field" style="min-width:240px"><label>日期范围</label>${UI.rangePicker({ mode: 'date', ...reportDateRange(kind), ph: '开始日期 ~ 结束日期' })}</div>`}
     ${kind === 'footprint'
-      ? `<div class="field" style="min-width:200px"><label>产品名称</label>${UI.selectMenu({ id: 'r-product', options: ['全部', ...(DB.footprint || []).map(f => f.name)] })}</div>`
+      ? `<div class="field" style="min-width:200px"><label>产品记录</label>${UI.selectMenu({ id: 'r-product', options: ['全部', ...(DB.footprint || []).map(f => ({ label: [f.name, f.date, f.id].join(' · '), value: f.dbId }))] })}</div>`
       : ''}
     <div class="field"><label>&nbsp;</label><div class="toolbar">
       <button class="btn btn-primary" id="r-query">查询</button>
@@ -1154,23 +1221,12 @@
 
 
   /* 核算日期统计页签：趋势图 + 分析表 */
-  function emissionByMonth() {
-    const ms = DB.monthly.slice(9, 11);
-    const out = ms.map(m => Math.round(m.energy * 12.5 + 260));
-    return `<div class="grid grid-2" style="margin-bottom:13px">
-      <section class="card"><div class="card-head"><h2 class="card-title">能耗趋势图 (tce)</h2></div>
-        <div class="card-body">${multiLine(ms.map(m => m.m), [
-          { name: '化石燃料', color: '#0f7a5a', values: ms.map(m => Math.round(m.energy * 0.12)) },
-          { name: '电力', color: '#f59e0b', values: ms.map(m => Math.round(m.energy * 0.75)) },
-          { name: '热力', color: '#64748b', values: ms.map(m => Math.round(m.energy * 0.13)) }])}</div></section>
-      <section class="card"><div class="card-head"><h2 class="card-title">CO₂及产值趋势图</h2></div>
-        <div class="card-body">${multiLine(ms.map(m => m.m), [
-          { name: '产值', color: '#0f7a5a', values: out },
-          { name: '排放量', color: '#f59e0b', values: ms.map(m => m.emission) }])}</div></section></div>
-      <section class="card"><div class="card-head"><h2 class="card-title">能碳数据分析表</h2>
-        <span class="card-sub">碳排放强度(tCO₂e/万元) <b class="mono">0.25</b>　能耗强度(tce/万元) <b class="mono">0.08</b></span></div>
-        <div class="table-wrap"><table class="tb"><thead><tr><th>日期</th><th class="num">能量消耗量（tce）</th><th class="num">碳排放量（tCO₂e）</th><th class="num">产值（万元）</th></tr></thead>
-        <tbody>${ms.map((m, i) => `<tr><td>${esc(m.m || '')}</td><td class="num">${num(m.energy, 1)}</td><td class="num">${num(m.emission, 1)}</td><td class="num">${num(out[i], 0)}</td></tr>`).join('')}</tbody></table></div></section>`;
+  function emissionByMonth(data) {
+    const series = data.series || [];
+    if (!series[0]?.labels?.length) return reportEmpty;
+    return liveTable({ table: { title: '按月统计', columns: [{key:'period',label:'月份'},
+      ...series.map((s, i) => ({key:i, label:s.name + '（' + s.unit + '）', type:'number'}))],
+      rows: series[0].labels.map((period, i) => ({period, ...series.map(s => s.values[i])})) } });
   }
 
   function reportAnalysisPath(kind, page) {
@@ -1179,7 +1235,7 @@
       const year = page.querySelector('#r-year').value;
       const product = page.querySelector('#r-product').value;
       if (year) query.set('year', year);
-      if (product) query.set('product', product);
+      if (product) query.set('footprintId', product);
     } else {
       const { from, to } = page.querySelector('[data-rp]').dataset;
       if (from && to) {
@@ -1214,24 +1270,26 @@
             <button class="btn btn-sm right" id="r-bundle">${icon('download', 14)} 打包 ZIP</button></div>
           ${hist.length ? `<div class="table-wrap"><table class="tb"><thead><tr>
               <th>报告名称</th><th>期间</th><th>大小</th><th>生成时间</th><th style="width:150px">操作</th></tr></thead>
-            <tbody>${hist.map(r => `<tr><td>${esc(r.name)}</td><td>${esc(r.period || '—')}</td>
+            <tbody>${hist.map(r => `<tr><td>${esc(r.name)}</td><td>${esc(r.period || '—')}${r.calcVersion ? ' · 生成 v' + r.calcVersion + ' / 当前 ' + (DB.accounting.find(a => a.period === r.period)?.calcVersion ? 'v' + DB.accounting.find(a => a.period === r.period).calcVersion : '—') : ''}</td>
               <td>${esc(r.size || '—')}</td><td>${esc(r.at || '—')}</td>
-              <td class="actions"><button class="btn btn-sm btn-ghost" data-dl="${r.dbId || ''}">下载</button>
+              <td class="actions"><button class="btn btn-sm btn-ghost" data-report-view="${r.dbId || ''}" ${r.dbId ? '' : 'disabled'}>查看</button><button class="btn btn-sm btn-ghost" data-dl="${r.dbId || ''}">下载</button>
               ${canDelete ? `<button class="btn btn-sm" data-del-rpt="${r.dbId || ''}">删除</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`
             : `<div class="card-body"><div class="tb-empty">${icon('file')}<div>还没有生成过报告</div><div class="small">点右上角「生成报告」按当前期间合成 PDF</div></div></div>`}</section>`;
 
-        return `<div class="page">
+        return `<div class="page${kind === 'energy' ? ' intensity-page' : ''}">
           <div class="page-head"><div><h1 class="page-title">${def.title}</h1><p class="page-desc">${def.desc}</p></div></div>
-          <section class="card" style="margin-bottom:13px"><div class="card-body">${RPT_FILTERS(kind)}</div></section>
+          <section class="card" style="margin-bottom:13px"><div class="card-body">${RPT_FILTERS(kind)}<p class="small muted" id="r-scope" aria-live="polite"></p></div></section>
           ${tabs}
           <div id="r-charts"></div>
-          <section class="card"><div id="r-main">${reportLoading}</div></section>
+          <section class="card"><div id="r-main" aria-live="polite">${reportLoading}</div></section>
           ${histCard}
         </div>`;
       },
       mount(root) {
-        UI.bindRangePickers(root);
-        UI.bindSelects(root);
+        const updateScope = () => { root.querySelector('#r-scope').textContent = '当前查询预览 · ' + reportScope(kind); };
+        UI.bindRangePickers(root, updateScope);
+        UI.bindSelects(root, updateScope);
+        updateScope();
         const page = root.querySelector('.page');
         const charts = page.querySelector('#r-charts');
         const main = page.querySelector('#r-main');
@@ -1240,12 +1298,11 @@
         let result = { main: reportLoading };
         const paint = () => {
           charts.hidden = tab === '1';
-          if (tab === '1') {
-            main.innerHTML = emissionByMonth();
-            return;
-          }
           charts.innerHTML = result.charts || '';
-          main.innerHTML = result.main;
+          main.innerHTML = tab === '1' && result.data ? emissionByMonth(result.data) : result.main;
+          if (kind === 'energy' && result.data) {
+            EnergyIntensity.bind(main, result.data, () => load(result.path));
+          }
           const retry = main.querySelector('[data-report-retry]');
           if (retry) retry.onclick = () => load(result.retryPath);
         };
@@ -1253,12 +1310,18 @@
           const id = ++requestId;
           const current = () => id === requestId && page.isConnected && state.route === def.path;
           result = { main: reportLoading };
-          if (tab === '0') paint();
+          paint();
           try {
             const data = await CarbonAPI.request('GET', path);
+            if (current() && kind === 'energy' && data.months?.some(m => m.locked) &&
+                (state.pages || []).some(code => code === '*' || code === 'accounting.list')) {
+              const periods = await CarbonAPI.request('GET', '/accounting-periods').catch(() => []);
+              const states = new Map((Array.isArray(periods) ? periods : []).map(r => [r.period, r.status]));
+              data.months.forEach(m => { m.accountingStatus = states.get(m.period); });
+            }
             if (!current()) return false;
-            result = hasReportData(data)
-              ? { charts: liveCharts(data), main: liveTable(data) }
+            result = kind === 'energy' ? { ...EnergyIntensity.render(data), data, path } : hasReportData(data)
+              ? { charts: liveCharts(data), main: liveTable(data), data }
               : { main: reportEmpty };
           } catch (e) {
             if (!current()) return false;
@@ -1267,15 +1330,16 @@
               <button class="btn btn-sm" style="margin-top:8px" data-report-retry>重试</button>
             </div></div>`, retryPath: path };
           }
-          if (tab === '0') paint();
+          paint();
           return !result.retryPath;
         };
         $('#r-gen').onclick = () => generateFlow(kind);
         $('#r-query').onclick = async () => {
+          updateScope();
           if (await load(reportAnalysisPath(kind, page))) toast('ok', '查询完成');
         };
         $('#r-reset').onclick = () => {
-          if (kind === 'energy' && UI.linkedMonths()) history.replaceState(history.state, '', '#' + def.path);
+          if (kind !== 'footprint' && UI.linkedMonths()) history.replaceState(history.state, '', '#' + def.path);
           toast('ok', '已重置条件'); UI.render();
         };
         const bundleBtn = $('#r-bundle');
@@ -1297,6 +1361,16 @@
             toast('ok', '已切换至' + b.textContent.trim());
           });
         }
+        root.querySelectorAll('[data-report-view]').forEach(b => b.onclick = () => {
+          const r = DB.reports.find(item => item.kind === kind && String(item.dbId) === b.dataset.reportView);
+          if (!r) return toast('warn', '报告不存在，请刷新');
+          const files = [UI.attachments.report({ id: r.dbId, name: r.name + '.pdf' })];
+          UI.modal({ title: '查看 · 历史报告',
+            body: `<p>期间 · ${esc(r.period || '—')}　生成时间 · ${esc(r.at || '—')}</p>
+              <p>文件大小 · ${esc(r.size || '—')}　核算版本 · ${esc(r.calcVersion ?? '—')}</p>${UI.attachments.list(files)}`,
+            foot: '<button class="btn" data-close>关闭</button>',
+            onMount: wrap => UI.attachments.bind(wrap, files) });
+        });
         root.querySelectorAll('[data-dl]').forEach(b => b.onclick = async (e) => {
           if (!b.dataset.dl) { toast('warn', '该报告缺少文件标识，无法下载'); return; }
           const done = busy(e.currentTarget, '下载中');
@@ -1337,7 +1411,7 @@
   const deviceRow = d => ({
     id: String(d.id), dbId: d.id, name: d.name, code: d.code,
     type: d.deviceType || '—', level: d.level || '—', energy: d.energyType,
-    unit: d.unit, status: d.status || 'online', disabled: !!d.disabled,
+    unit: d.unit, status: d.status || 'unknown', disabled: !!d.disabled,
     facility: d.facilityName || '—', facilityId: d.facilityId,
     remark: d.remark, version: d.version
   });
@@ -1460,10 +1534,13 @@
       const all = catalog.rows || [];
       const canWrite = CarbonAPI.canWrite();
       const admin = CarbonAPI.isAdmin();
-      let list = nodeDevices(all);
-      if (devState.kw) list = list.filter(d => (d.name + d.code).toLowerCase().includes(devState.kw.toLowerCase()));
-      if (devState.energy) list = list.filter(d => d.energy === devState.energy);
-      if (devState.status) list = list.filter(d => d.status === devState.status);
+      const linkedIds = new URLSearchParams(location.hash.split('?')[1]).getAll('device')
+        .filter(id => /^[1-9]\d*$/.test(id));
+      const fromLink = linkedIds.length > 0;
+      let list = fromLink ? all.filter(d => linkedIds.includes(String(d.dbId))) : nodeDevices(all);
+      if (!fromLink && devState.kw) list = list.filter(d => (d.name + d.code).toLowerCase().includes(devState.kw.toLowerCase()));
+      if (!fromLink && devState.energy) list = list.filter(d => d.energy === devState.energy);
+      if (!fromLink && devState.status) list = list.filter(d => d.status === devState.status);
       const energyTypes = [...new Set([...deviceEnergyTypes, ...all.map(d => d.energy).filter(Boolean)])];
       const active = list.filter(d => !d.disabled);
       const online = active.filter(d => d.status === 'online').length;
@@ -1471,7 +1548,8 @@
       const start = (devState.page - 1) * devicePageSize;
       const pageRows = list.slice(start, start + devicePageSize);
       const sel = devState.sel;
-      const emptyText = catalog.error ? '设备加载失败，请刷新重试' : catalog.rows ? '该节点下暂无设备' : '正在加载设备…';
+      const emptyText = catalog.error ? '设备加载失败，请刷新重试'
+        : catalog.rows ? (fromLink ? '关联设备不可用' : '该节点下暂无设备') : '正在加载设备…';
       const tree = (nodes) => nodes.filter(n => n.children).map(n => {
         const kids = n.children.filter(c => c.children);
         return `<div><div class="tree-item ${devState.node === n.id ? 'active' : ''}" data-node="${n.id}">
@@ -1480,7 +1558,7 @@
       }).join('');
       return `<div class="page">
         <div class="page-head"><div><h1 class="page-title">设备管理</h1>
-          <p class="page-desc">按设施层级查看设备接入与实时状态，数据每 5 分钟采集</p></div>
+          <p class="page-desc">按设施查看设备接入状态。打开设备详情可核对最近一次正常读数及采集时间。</p></div>
           <div class="page-actions">
             ${canWrite ? `<button class="btn" id="d-import">${icon('upload', 15)} 导入</button>` : ''}
             <button class="btn" id="d-export">${icon('download', 15)} 导出</button>
@@ -1506,6 +1584,7 @@
               ${tree(DB.facilities || [])}</div></div></section>
 
           <section class="card"><div class="card-head"><h2 class="card-title">设备列表</h2>
+            ${fromLink ? '<a class="btn btn-sm" href="#/carbon-facility/device/list">退出关联筛选</a>' : ''}
             <span class="tag tag-ok dot">在线 ${catalog.rows ? online : '—'}</span><span class="tag tag-muted dot">离线 ${catalog.rows ? active.length - online : '—'}</span>
             ${admin ? `<span class="small muted right" id="d-selected">已选 ${sel.size} 项</span>` : ''}</div>
             <div class="table-wrap"><table class="tb"><thead><tr>
@@ -1517,7 +1596,7 @@
               <th>计量级别</th><th>能源种类</th><th>禁用状态</th><th style="width:170px">操作</th></tr></thead>
               <tbody>${pageRows.length ? pageRows.map(d => `<tr data-dev="${d.id}" ${d.disabled ? '' : 'style="cursor:pointer"'}>
                 <td>${admin && !d.disabled ? `<input type="checkbox" data-d-check="${d.id}" ${sel.has(d.id) ? 'checked' : ''}>` : ''}</td>
-                <td><b>${esc(d.name)}</b></td><td>${d.code}</td>
+                <td><button class="btn btn-sm btn-ghost" data-device-view ${d.disabled ? 'disabled' : ''}>${esc(d.name)}</button></td><td>${esc(d.code)}</td>
                 <td class="muted">—</td><td>${esc(DB.org.short)}</td>
                 <td>${esc(d.type)}</td>
                 <td><span class="tag ${d.level === '一级' ? 'tag-info' : 'tag-muted'}">${d.level}</span></td>
@@ -1532,6 +1611,10 @@
     },
     mount(root) {
       const catalog = deviceListForSnapshot();
+      const clearDeviceLink = () => {
+        const query = new URLSearchParams(location.hash.split('?')[1]);
+        if (query.has('device')) history.replaceState(history.state, '', '#/carbon-facility/device/list');
+      };
       if (!catalog.rows && !catalog.loading && !catalog.error) loadDeviceRows(catalog);
       const findDevice = id => catalog.rows?.find(d => d.id === id);
       const canWrite = CarbonAPI.canWrite();
@@ -1543,6 +1626,7 @@
         if (selected) selected.textContent = '已选 ' + sel.size + ' 项';
       };
       root.querySelectorAll('[data-node]').forEach(n => n.onclick = () => {
+        clearDeviceLink();
         devState.node = n.dataset.node;
         devState.page = 1;
         sel.clear();
@@ -1571,32 +1655,53 @@
       const openDetail = (id) => {
         const d = findDevice(id);
         if (!d || d.disabled) return;
-        const vals = d.status === 'online' ? [12, 8, 36, 42, 38, 26] : [0, 0, 0, 0, 0, 0];
-        const max = Math.max(...vals, 1);
-        const pts = vals.map((v, i) => `${20 + i * 60},${90 - (v / max) * 64}`).join(' ');
+        const allowed = key => (UI.state.pages || []).some(p => p === '*' || p === key);
+        const path = (nodes, prefix = []) => {
+          for (const n of nodes || []) {
+            const current = [...prefix, n.name];
+            if (n.dbId === d.facilityId) return current.join(' / ');
+            const nested = path(n.children, current);
+            if (nested) return nested;
+          }
+        };
         drawer({ title: d.name, body: `<div class="stack">
-          <div class="row">${d.status === 'online' ? '<span class="tag tag-ok dot">在线</span>' : '<span class="tag tag-danger dot">离线</span>'}
-            <span class="tag tag-info">${d.level}计量</span><span class="right small muted">${d.code}</span></div>
-          <div class="grid grid-2" style="gap:10px">
-            <div><div class="small muted">所属设施</div><b>${esc(d.facility)}</b></div>
-            <div><div class="small muted">能源种类</div><b>${esc(d.energy)}</b></div>
-            <div><div class="small muted">实时功率</div><b class="mono">${d.power ? d.power + ' kW' : '—'}</b></div>
-            <div><div class="small muted">今日能耗</div><b class="mono">${d.today ? int(d.today) + ' kWh' : '—'}</b></div></div>
-          <div class="hr"></div><div class="small muted">今日负荷曲线（4 小时粒度）</div>
-          <svg viewBox="0 0 340 110" class="chart" role="img" aria-label="负荷曲线">
-            <line x1="20" y1="90" x2="320" y2="90" stroke="#e6ebf0"/>
-            <polyline points="${pts}" fill="none" stroke="#0f7a5a" stroke-width="2.4" stroke-linejoin="round"/>
-            ${vals.map((v, i) => `<circle cx="${20 + i * 60}" cy="${90 - (v / max) * 64}" r="3" fill="#fff" stroke="#0f7a5a" stroke-width="2"/>`).join('')}
-            ${['00', '04', '08', '12', '16', '20'].map((h, i) => `<text x="${20 + i * 60}" y="104" text-anchor="middle" font-size="9" fill="#94a3b8">${h}:00</text>`).join('')}</svg>
+          <div class="row" style="flex-wrap:wrap"><b>${esc(d.code)}</b><span class="tag tag-ok">启用</span>
+            <span class="tag tag-info">通信登记 · ${d.status === 'online' ? '在线' : d.status === 'offline' ? '离线' : '未知'}</span></div>
+          <div class="small muted">所属路径</div><b>${esc(path(DB.facilities) || d.facility)}</b>
+          <div>${esc(d.energy)} · ${esc(d.level)}计量</div>
+          ${allowed('device.data') ? `<div class="hr"></div><h3 class="card-title">最近正常读数</h3>
+            <div role="status" data-last-reading>正在查询…</div>
+            <a class="btn btn-sm" href="#/carbon-facility/device-data/list?deviceId=${d.dbId}">查看设备读数</a>` : ''}
+          ${allowed('alert.record') && d.code ? `<a class="btn btn-sm" href="#/common-warning/record/list?deviceCode=${encodeURIComponent(d.code)}">查看设备预警</a>` : ''}
           ${canWrite ? `<div class="hr"></div><button class="btn btn-primary" id="dv-add">${icon('plus', 15)} 补录一条数据</button>` : ''}</div>`,
           onMount(el, close) {
+            el.querySelectorAll('a').forEach(a => a.addEventListener('click', () => close()));
+            const host = el.querySelector('[data-last-reading]');
+            const read = async () => {
+              host.textContent = '正在查询…';
+              try {
+                const page = await CarbonAPI.request('GET', '/device-readings/page?' + new URLSearchParams({
+                  deviceId: d.dbId, status: '正常', page: 1, size: 1
+                }));
+                const r = page.rows[0];
+                host.textContent = r ? `${r.qty ?? '—'} ${r.unit || ''}\n采集时间 ${r.ts.replace('T', ' ')}\n${r.source || '来源未登记'} · ${r.status}` : '暂无正常读数';
+              } catch (e) {
+                host.textContent = '读取失败 · ' + e.message;
+                const retry = document.createElement('button');
+                retry.className = 'btn btn-sm';
+                retry.textContent = '重试';
+                retry.onclick = read;
+                host.append(retry);
+              }
+            };
+            if (host) read();
             const add = el.querySelector('#dv-add');
             if (!add) return;
             add.onclick = () => {
               modal({ title: '补录设备数据', width: 460,
                 body: `<form id="dv-form">
                   <div class="field" data-f="date"><label class="req">数据时间</label><input class="input" type="datetime-local" name="date" value="${new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16)}"><div class="err-msg"></div></div>
-                  <div class="field" style="margin-top:10px" data-f="qty"><label class="req">数值（kWh）</label><input class="input" type="number" name="qty" step="0.1" placeholder="如 128.5"><div class="err-msg"></div></div>
+                  <div class="field" style="margin-top:10px" data-f="qty"><label class="req">数值（${esc(d.unit || 'kWh')}）</label><input class="input" type="number" name="qty" step="0.1" placeholder="如 128.5"><div class="err-msg"></div></div>
                   <div class="field" style="margin-top:10px" data-f="rate"><label class="req">换算率</label><input class="input" type="number" name="rate" value="1" step="0.1"><div class="err-msg"></div></div></form>`,
                 foot: `<button class="btn" data-close>取消</button><button class="btn btn-primary" id="dv-save">保存</button>`,
                 onMount(w, cl) {
@@ -1628,7 +1733,7 @@
           } });
       };
       root.querySelectorAll('[data-dev]').forEach(tr => tr.onclick = (e) => {
-        if (e.target.closest('button') || e.target.tagName === 'INPUT') return;
+        if ((e.target.closest('button') && !e.target.closest('[data-device-view]')) || e.target.tagName === 'INPUT') return;
         openDetail(tr.dataset.dev);
       });
       root.querySelectorAll('[data-d-edit]').forEach(b => b.onclick = (e) => {
@@ -1668,6 +1773,7 @@
       });
 
       $('#d-search').onclick = () => {
+        clearDeviceLink();
         devState.kw = $('#d-kw').value.trim();
         devState.energy = $('#d-energy').value;
         devState.status = $('#d-status').value;
@@ -1677,6 +1783,7 @@
         toast('ok', '查询完成');
       };
       $('#d-reset').onclick = () => {
+        clearDeviceLink();
         devState.kw = '';
         devState.energy = '';
         devState.status = '';
@@ -1699,18 +1806,13 @@
       if (importButton) importButton.onclick = () => {
         modal({ title: '导入设备台账', width: 540,
           body: `<div class="stack">
-            <button class="btn" id="di-tpl" style="justify-content:center">${icon('download', 16)} 下载模板</button>
-            <div class="small muted">CSV 文件（UTF-8）</div>
-            <label class="btn" style="justify-content:center;height:auto;padding:10px 12px;cursor:pointer">${icon('upload', 16)}
-              <span id="di-name">上传 CSV 文件</span><input type="file" id="di-file" accept=".csv" style="display:none"></label>
+            <button class="btn" id="di-tpl" style="justify-content:center">${icon('download', 16)} 下载 CSV 模板</button>
+            ${UI.filePicker('di-file', 'file', 'CSV 文件（UTF-8）', { accept: '.csv', required: false })}
             <div class="small muted">列顺序：设备编码,设备名称,能源种类,单位,设施编码,设备类型,级别</div>
-            <div class="hr" style="margin:8px 0"></div>
-            <div class="row small hide" id="di-del-wrap" style="gap:8px"><span class="muted" id="di-file-name"></span>
-              <button class="btn btn-sm btn-ghost" id="di-del">删除文件</button></div></div>`,
+            </div>`,
           foot: `<button class="btn" data-close>取消</button><button class="btn btn-primary" id="di-run">开始导入</button>`,
           onMount(w, c) {
-            const f = w.querySelector('#di-file'), n = w.querySelector('#di-name');
-            const wrapDel = w.querySelector('#di-del-wrap'), fn = w.querySelector('#di-file-name');
+            const { field: f, message } = UI.bindFilePicker(w, w.querySelector('#di-run'));
             w.querySelector('#di-tpl').onclick = async (e) => {
               const done = busy(e.currentTarget, '生成中');
               const fac = flatFacilities().find(f => !f.inactive) || {};
@@ -1721,8 +1823,6 @@
               a.href = URL.createObjectURL(blob); a.download = '设备台账导入模板.csv'; a.click();
               URL.revokeObjectURL(a.href); done(); toast('ok', '模板已下载');
             };
-            f.onchange = () => { n.textContent = f.files[0] ? '已选择文件' : '上传 CSV 文件'; wrapDel.classList.toggle('hide', !f.files[0]); fn.textContent = f.files[0] ? f.files[0].name : ''; };
-            w.querySelector('#di-del').onclick = () => { f.value = ''; n.textContent = '上传 CSV 文件'; wrapDel.classList.add('hide'); };
             w.querySelector('#di-run').onclick = async (e) => {
               if (!f.files[0]) { toast('err', '请先上传 CSV 文件'); return; }
               const done = busy(e.currentTarget, '导入中');
@@ -1730,9 +1830,12 @@
                 const fd = new FormData(); fd.append('file', f.files[0]);
                 const r = await CarbonAPI.request('POST', '/devices/import', fd);
                 done(); c();
-                toast(r.failed ? 'warn' : 'ok', '导入完成', '成功 ' + r.success + ' 台，失败 ' + r.failed + ' 台');
+                if (r.failed) modal({ title: '导入结果', body: '<div data-csv-result></div>',
+                  foot: '<button class="btn btn-primary" data-close>知道了</button>',
+                  onMount: el => CsvImport.result(el.querySelector('[data-csv-result]'), r) });
+                else toast('ok', '导入完成', '成功 ' + r.success + ' 台');
                 await refreshDeviceData();
-              } catch (err) { done(); toast('err', err.message); }
+              } catch (err) { done(); message(err.message || '导入失败，请核对模板后重试。', true); }
             };
           } });
       };
@@ -1773,6 +1876,45 @@
       min="1" max="${maxRuleCooldown}" step="1" required aria-describedby="rule-cooldown-error">
     <div class="err-msg" id="rule-cooldown-error"></div></div>`;
 
+  function bindRulePreview(form, existing) {
+    const preview = document.createElement('div');
+    preview.className = 'small';
+    preview.setAttribute('role', 'status');
+    preview.dataset.rulePreview = '';
+    form.querySelector('[data-rule-cooldown]').parentElement.after(preview);
+    const update = () => {
+      const fields = Object.fromEntries(new FormData(form));
+      const event = DB.warningEvents.find(row => row.name === fields.event);
+      if (!existing && !event) {
+        preview.textContent = '选择事件后可核对企业当月的触发条件。';
+        return;
+      }
+      // 与 ScheduledJobs.scanOrg 的指标匹配顺序和创建时的默认值保持一致。
+      const metric = existing ? existing.metric : event.metric || '能耗';
+      const unit = existing ? existing.unit : event.unit || 'tce';
+      const name = existing ? existing.name : event.name;
+      const emission = metric?.includes('排放');
+      const energy = !emission && metric?.includes('能耗');
+      const op = existing ? existing.op ?? '大于' : fields.op;
+      const mismatch = (energy && /排放|碳量/.test(name)) || (emission && /能耗|用能/.test(name))
+        || ((energy || emission) && /离线|停机|断线|通信|温度|电压|电流|功率/.test(name));
+      const valid = Number(fields.threshold) > 0 && Number.isInteger(Number(fields.cool))
+        && Number(fields.cool) >= 1 && Number(fields.cool) <= maxRuleCooldown;
+      const actual = emission ? '碳排放量' : energy ? '能耗' : metric || '未登记指标';
+      if (!emission && !energy) {
+        preview.textContent = '登记指标为' + actual + '（' + (unit || '单位待核实') + '），不在当前企业月度能耗和排放扫描范围内。';
+        return;
+      }
+      const hint = mismatch ? '请核对：事件名称与实际指标不一致，系统按' + actual + '判断。' : '';
+      preview.innerHTML = `<p>本企业当月${esc(actual)}${esc(op)} ${esc(fields.threshold || '待填阈值')} ${esc(unit || '单位待核实')} 时提醒，冷却 ${esc(fields.cool || '待填')} 分钟。</p>
+        ${valid ? '' : '<p class="muted">阈值须大于 0，冷却时间须为有效正整数。</p>'}
+        ${hint ? `<p class="tag tag-warn" style="white-space:normal">${esc(hint)}</p>` : ''}`;
+    };
+    form.addEventListener('input', update);
+    form.addEventListener('change', update);
+    update();
+  }
+
   function readRuleCooldown(form) {
     const field = form.querySelector('[data-rule-cooldown]');
     const input = field.querySelector('input');
@@ -1799,7 +1941,7 @@
       const sel = warnState.sel;
       return `<div class="page">
         <div class="page-head"><div><h1 class="page-title">预警设置</h1>
-          <p class="page-desc">配置预警事件、类别、阈值与冷却时间，停用后不再触发</p></div>
+          <p class="page-desc">按企业当月累计能耗或排放量判断。预算超支等系统预警由对应业务模块生成。</p></div>
           <div class="page-actions">
             <button class="btn btn-primary" id="w-new">${icon('plus', 15)} 新建</button></div></div>
 
@@ -1826,8 +1968,8 @@
               <td><b>${esc(r.name)}</b></td>
               <td><span class="tag ${r.metric === '排放量' ? 'tag-info' : r.metric === '能耗' ? 'tag-warn' : 'tag-muted'}">${r.metric === '排放量' ? '排放' : r.metric === '能耗' ? '能耗' : '设备'}</span></td>
               <td><span class="tag ${warningLevels.get(r.level) || 'tag-muted'}">${esc(r.level || '—')}</span></td>
-              <td class="mono">${r.op} ${r.threshold} ${esc(r.unit)}</td>
-              <td class="num">${int(r.threshold)}</td>
+              <td class="mono">${esc(r.op)} ${esc(r.threshold)} ${esc(r.unit)}</td>
+              <td class="num">${esc(r.threshold)}</td>
               <td>${r.cool}</td>
               <td class="muted">${esc(r.metric)}超限提醒</td>
               <td class="muted">—</td>
@@ -1899,6 +2041,7 @@
           foot: `<button class="btn" data-close>取消</button><button class="btn btn-primary" id="rf-save">保存</button>`,
           onMount(w, c) {
             const form = w.querySelector('#rf');
+            bindRulePreview(form, r);
             w.querySelector('#rf-save').onclick = async (e) => {
               const d = Object.fromEntries(new FormData(form));
               if (!d.threshold || Number(d.threshold) <= 0) { toast('err', '阈值必须大于 0'); return; }
@@ -1931,7 +2074,7 @@
       $('#w-new').onclick = () => {
         modal({ title: '新建预警规则', width: 540, body: `<form id="wn">
           <div class="field" data-f="event"><label class="req">预警事件</label>
-            <select class="select" name="event"><option value=""></option>${DB.warningEvents.map(e => `<option>${e.name}</option>`).join('')}</select><div class="err-msg"></div></div>
+            <select class="select" name="event"><option value=""></option>${DB.warningEvents.map(e => `<option>${esc(e.name)}</option>`).join('')}</select><div class="err-msg"></div></div>
           <div class="grid grid-2" style="margin-top:10px">
             <div class="field"><label class="req">事件等级</label><select class="select" name="level"><option>紧急</option><option selected>重要</option><option>一般</option></select></div>
             <div class="field"><label class="req">预警条件</label><select class="select" name="op"><option selected>大于</option><option>小于</option><option>大于等于</option><option>小于等于</option><option>等于</option></select></div></div>
@@ -1943,6 +2086,7 @@
           foot: `<button class="btn" data-close>取消</button><button class="btn btn-primary" id="wn-save">保存</button>`,
           onMount(w, c) {
             const form = w.querySelector('#wn');
+            bindRulePreview(form);
             w.querySelector('#wn-save').onclick = async (e) => {
               const d = Object.fromEntries(new FormData(form));
               const setE = (n, m) => { const f = form.querySelector(`[data-f="${n}"]`); f.classList.toggle('error', !!m); f.querySelector('.err-msg').textContent = m || ''; };
@@ -1969,6 +2113,26 @@
   });
 
   /* ============ 预警记录（服务端分页） ============ */
+  function alertComparison(r) {
+    const ops = { '大于': '>', '小于': '<', '等于': '=', '大于等于': '>=', '小于等于': '<=' };
+    const op = ops[r.triggerOp] || r.triggerOp;
+    const actual = r.metricValue, threshold = r.threshold;
+    const unit = esc(UI.carbonUnit(r.unit));
+    const display = v => v == null ? '—' : esc(UI.groupNumber(v)) + ' ' + unit;
+    const valid = actual != null && threshold != null;
+    const observed = actual > threshold ? '>' : actual < threshold ? '<' : '=';
+    const hit = { '>': actual > threshold, '<': actual < threshold, '=': actual === threshold,
+      '>=': actual >= threshold, '<=': actual <= threshold };
+    const known = Object.hasOwn(hit, op);
+    // 仅认可本轮明确的处理结论，不从阈值、标题或已处理状态推断。
+    const resolved = valid && !known && r.status === 'handled' &&
+      r.remark?.trim() === '初始化测试数据异常，历史条件缺失，非真实超限';
+    const hint = resolved ? '历史条件缺失，仅显示数值关系' : !valid ? '信息不完整，待核实' : !known ? '仅显示数值关系，原触发条件待核实'
+      : !hit[op] ? '与触发条件不符，待核实' : '';
+    return `<td class="num">${display(actual)}</td><td class="mono">${esc(known ? op : valid ? observed : '—')}</td>
+      <td class="num">${display(threshold)}${resolved ? '<div><span class="tag tag-muted">已核实非真实超限</span></div>' : ''}${hint ? `<div class="small muted">${hint}</div>` : ''}</td>`;
+  }
+
   const recState = {
     page: 1, size: 10, total: 0, rows: [], stats: null,
     kw: '', level: '', read: '', status: '', metric: '', device: '', from: '', to: '',
@@ -1984,6 +2148,7 @@
   const REC_STATUS = { '待处理': 'open', '已处理': 'handled', '已忽略': 'ignored' };
 
   async function recLoad() {
+    const seq = recState.seq = (recState.seq || 0) + 1;
     const qs = new URLSearchParams({ page: String(recState.page), size: String(recState.size) });
     if (recState.recordId) qs.set('recordId', recState.recordId);
     if (recState.kw) qs.set('keyword', recState.kw);
@@ -1997,11 +2162,17 @@
     if (recState.to) qs.set('to', recState.to + 'T23:59:59');
     try {
       const r = await CarbonAPI.request('GET', '/alert-records?' + qs.toString());
+      if (seq !== recState.seq) return;
+      recState.error = '';
       recState.rows = (r.rows || []).map(recMap);
       recState.total = r.total || 0;
       recState.loaded = true;
-      recState.stats = await CarbonAPI.request('GET', '/alert-records/stats');
-    } catch (e) { toast('err', e.message); }
+      const stats = await CarbonAPI.request('GET', '/alert-records/stats').catch(() => null);
+      if (seq === recState.seq) recState.stats = stats;
+    } catch (e) {
+      if (seq !== recState.seq) return;
+      recState.error = e.message; recState.loaded = true; recState.rows = []; recState.total = 0;
+    }
   }
 
   route('/common-warning/record/list', {
@@ -2011,9 +2182,15 @@
         recState.linkedHash = location.hash;
         const linked = UI.linkedMonths();
         const recordId = new URLSearchParams(location.hash.split('?')[1] || '').get('recordId') || '';
-        if (linked || recState.recordId) {
+        const deviceCode = new URLSearchParams(location.hash.split('?')[1] || '').get('deviceCode') || '';
+        if (linked || recordId || recState.recordId || deviceCode || recState.linkedDevice) {
+          recState.linkedDevice = deviceCode;
+          recState.seq = (recState.seq || 0) + 1;
+          recState.loading = false;
+          recState.error = '';
+          recState.stats = null;
           Object.assign(recState, { from: '', to: '', recordId: /^[1-9]\d*$/.test(recordId) ? recordId : '',
-            kw: '', level: '', read: '', status: '', metric: '', device: '', page: 1, rows: [], total: 0, loaded: false });
+            kw: '', level: '', read: '', status: '', metric: '', device: deviceCode, page: 1, rows: [], total: 0, loaded: false });
           recState.sel.clear();
         }
         if (linked) {
@@ -2023,6 +2200,7 @@
       }
       const sel = recState.sel;
       const rows = recState.rows;
+      const linkedRecord = rows.find(r => String(r.dbId) === recState.recordId);
       const st = recState.stats || {};
       const canWrite = !!(window.CarbonAPI && CarbonAPI.canWrite && CarbonAPI.canWrite());
       const admin = !!(window.CarbonAPI && CarbonAPI.isAdmin && CarbonAPI.isAdmin());
@@ -2030,7 +2208,7 @@
       const statusTag = s => s === 'open' ? '<span class="tag tag-warn dot">待处理</span>' : s === 'handled' ? '<span class="tag tag-ok dot">已处理</span>' : '<span class="tag tag-muted dot">已忽略</span>';
       return `<div class="page">
         <div class="page-head"><div><h1 class="page-title">预警记录</h1>
-          <p class="page-desc">规则触发后的记录流，支持标记已读、处理与批量删除</p></div>
+          <p class="page-desc">查看预警的触发条件和处理记录${canWrite ? '，可标记已读和处理预警' : ''}${admin ? '，支持批量删除' : ''}</p></div>
           <div class="page-actions">
             ${canWrite ? '<button class="btn" id="rec-readall">全部已读</button>' : ''}</div></div>
 
@@ -2048,14 +2226,21 @@
             <button class="btn btn-danger" id="rec-bulk" ${sel.size ? '' : 'disabled'}>批量删除${sel.size ? '（' + sel.size + '）' : ''}</button></div>` : ''}
         </div></div></section>
 
+        ${linkedRecord ? `<section class="card"><div class="card-body">
+          <h2 class="card-title">${esc(linkedRecord.title)} · ${esc(linkedRecord.id)}</h2>
+          <p>${levelTag(linkedRecord.level)} ${statusTag(linkedRecord.status)} · ${esc(linkedRecord.at)} · ${esc(linkedRecord.device || DB.org.short)}</p>
+          <div class="table-wrap"><table class="tb"><thead><tr><th>指标</th><th>实测值</th><th>比较</th><th>阈值</th></tr></thead>
+            <tbody><tr><td>${esc(linkedRecord.metric || '指标未登记')}</td>${alertComparison(linkedRecord)}</tr></tbody></table></div>
+          ${linkedRecord.remark ? `<p>处理说明 · ${esc(linkedRecord.remark)}</p>` : ''}
+        </div></section>` : ''}
         ${recState.recordId ? `<p class="small muted">正在查看关联预警 A-${esc(recState.recordId)}。点击「查询」查看当前条件下的全部记录。</p>` : ''}
         <div class="grid grid-4" style="margin-bottom:13px">${[
-          ['未读预警', st.unread || 0, '条'],
-          ['待处理预警', st.open || 0, '条'],
-          ['紧急(1级)待处理', st.highOpen || 0, '条'],
-          ['重要(2级)待处理', st.midOpen || 0, '条'],
+          ['未读预警', st.unread ?? '—', '条'],
+          ['待处理预警', st.open ?? '—', '条'],
+          ['重要待处理（含紧急）', st.highOpen ?? '—', '条'],
+          ['一般待处理', st.midOpen ?? '—', '条'],
         ].map(([l, v, u]) => `<div class="kpi"><div class="kpi-label">${l}</div>
-          <div class="kpi-value">${v}<small>${u}</small></div><div class="kpi-foot">实时统计</div></div>`).join('')}</div>
+          <div class="kpi-value">${v}<small>${u}</small></div><div class="kpi-foot">${recState.stats ? "全部预警" : recState.loaded ? "统计暂不可用" : "加载中…"}</div></div>`).join('')}</div>
 
         <section class="card"><div class="card-head"><h2 class="card-title">记录</h2>
           <span class="card-sub">${recState.loaded ? '共 ' + recState.total + ' 条' : '加载中…'}</span>
@@ -2063,30 +2248,38 @@
           <div class="table-wrap"><table class="tb"><thead><tr>
             <th style="width:34px"><input type="checkbox" data-r-all></th>
             <th>未读</th><th>记录日期</th><th>等级</th><th>事件名称</th><th>企业</th><th>设备编码</th>
-            <th>指标</th><th>阈值</th><th>条件</th><th>记录值</th><th>处理状态</th><th>处理人/时间</th><th style="width:130px">操作</th></tr></thead>
+            <th>指标</th><th>实测值</th><th>比较</th><th>阈值</th><th>处理状态</th><th>处理人/时间</th><th style="width:130px">操作</th></tr></thead>
             <tbody>${rows.length ? rows.map(r => `<tr>
               <td><input type="checkbox" data-r-check="${r.id}" ${sel.has(r.id) ? 'checked' : ''}></td>
               <td>${r.read ? '<span class="tag tag-muted">已读</span>' : '<span class="tag tag-danger">未读</span>'}</td>
               <td>${esc(r.at)}</td><td>${levelTag(r.level)}</td><td><b>${esc(r.title)}</b></td>
               <td>${esc((DB.org && DB.org.short) || '')}</td><td>${esc(r.device)}</td>
               <td>${esc(r.metric || '—')}</td>
-              <td class="num">${esc(r.limit)}</td><td class="mono">&gt;</td><td class="num">${esc(r.value)}</td>
+              ${alertComparison(r)}
               <td>${statusTag(r.status)}</td>
-              <td>${r.status === 'open' ? '—' : esc(r.handledBy || '—') + '<div class="small muted">' + esc((r.handledAt || '').replace('T', ' ').slice(0, 16)) + '</div>'}</td>
+              <td>${r.status === 'open' ? '—' : esc(r.handledBy || '—') + '<div class="small muted">' + esc((r.handledAt || '').replace('T', ' ').slice(0, 16)) + '</div>' + (r.remark ? '<details><summary>处理说明</summary>' + esc(r.remark) + '</details>' : '')}</td>
               <td class="actions">${[
                 r.status === 'open' && canWrite ? `<button class="btn btn-sm" data-handle="${r.id}">处理</button>` : '',
                 canWrite && !r.read ? `<button class="btn btn-sm btn-ghost" data-read="${r.id}">标记已读</button>` : ''
               ].join('') || '<span class="muted">—</span>'}</td>
-            </tr>`).join('') : `<tr><td colspan="14"><div class="tb-empty">${icon('bell')}<div>${recState.loaded ? '该条件暂无记录' : '加载中…'}</div></div></td></tr>`}</tbody></table></div>
+            </tr>`).join('') : `<tr><td colspan="14"><div class="tb-empty">${icon('bell')}<div>${recState.error ? esc(recState.error) + ' <button class="btn btn-sm" id="rec-retry">重试</button>' :
+                !recState.loaded ? '加载中…' : recState.recordId ? '未找到关联预警，记录可能已撤回或权限已变更。' : '该条件暂无记录'}</div></div></td></tr>`}</tbody></table></div>
           ${pager(recState.total, recState.page, recState.size)}
         </section></div>`;
     },
     mount(root) {
       const sel = recState.sel;
-      const paint = async () => { await recLoad(); UI.render(); };
+      const paint = async () => { recState.loading = false; await recLoad(); UI.render(); };
+      root.querySelector('#rec-retry')?.addEventListener('click', paint);
       if (!recState.loaded && !recState.loading) {
         recState.loading = true;
-        recLoad().finally(() => { recState.loading = false; UI.render(); });
+        const pending = recLoad();
+        const current = recState.seq;
+        pending.finally(() => {
+          if (current !== recState.seq) return;
+          recState.loading = false;
+          UI.render();
+        });
       }
       const syncBulk = () => {
         const b = $('#rec-bulk');
@@ -2163,7 +2356,7 @@
       });
       const readAll = $('#rec-readall');
       if (readAll) readAll.onclick = async () => {
-        const ok = await confirm({ title: '全部已读', content: '将全部记录标记为已读？待处理状态不变。', okText: '标记已读' });
+        const ok = await confirm({ title: '全部已读', content: '将本企业全部预警标为已读，包括当前筛选以外的记录。待处理状态不变。', okText: '标记已读' });
         if (!ok) return;
         try { await CarbonAPI.request('POST', '/alert-records/read-all'); toast('ok', '已全部标记已读'); await paint(); }
         catch (err) { toast('err', err.message); }
@@ -2172,7 +2365,7 @@
       if (bulk) bulk.onclick = async () => {
         const ids = recState.rows.filter(a => sel.has(a.id)).map(a => a.dbId);
         if (!ids.length) return;
-        const ok = await confirm({ title: '批量删除记录', content: `将删除 ${ids.length} 条预警记录，确认？`, okText: '删除', danger: true });
+        const ok = await confirm({ title: '批量删除记录', content: `将删除所选 ${ids.length} 条预警记录，包含跨页勾选的记录。确认删除？`, okText: '删除', danger: true });
         if (!ok) return;
         try {
           await CarbonAPI.request('POST', '/alert-records/batch-delete', { ids });

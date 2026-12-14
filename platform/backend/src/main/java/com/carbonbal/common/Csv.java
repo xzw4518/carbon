@@ -1,6 +1,7 @@
 package com.carbonbal.common;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
 
@@ -38,5 +39,44 @@ public final class Csv {
             return '"' + s.replace("\"", "\"\"") + '"';
         }
         return s;
+    }
+
+    // 支持双引号和字段内的逗号，来源依据在模板中使用单行。
+    public static List<String> parseSingleLine(String line) {
+        if (line.length() > 6000) throw BizException.validation("单行内容过长");
+        List<String> list = new ArrayList<>();
+        int i = 0;
+        while (true) {
+            StringBuilder value = new StringBuilder();
+            if (i < line.length() && line.charAt(i) == '"') {
+                i++;
+                boolean closed = false;
+                while (i < line.length()) {
+                    char ch = line.charAt(i++);
+                    if (ch != '"') {
+                        value.append(ch);
+                    } else if (i < line.length() && line.charAt(i) == '"') {
+                        value.append('"');
+                        i++;
+                    } else {
+                        closed = true;
+                        break;
+                    }
+                }
+                if (!closed || (i < line.length() && line.charAt(i) != ',')) {
+                    throw BizException.validation("CSV 引号格式错误，请将各字段填写在同一行");
+                }
+            } else {
+                int end = line.indexOf(',', i);
+                if (end < 0) end = line.length();
+                String cell = line.substring(i, end);
+                if (cell.indexOf('"') >= 0) throw BizException.validation("CSV 引号格式错误");
+                value.append(cell);
+                i = end;
+            }
+            list.add(value.toString().trim());
+            if (i == line.length()) return list;
+            i++;
+        }
     }
 }

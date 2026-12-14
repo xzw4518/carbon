@@ -29,47 +29,88 @@
   const btnHome = $('#btn-home');
   if (btnHome) btnHome.onclick = () => go('/home');
 
+  const names = {green:'松绿', blue:'深蓝', violet:'紫色', amber:'琥珀'};
+  function readAppearance() {
+    const style = getComputedStyle(document.documentElement);
+    const color = style.getPropertyValue('--brand-600').trim().toLowerCase();
+    return {
+      theme: Object.keys(THEMES).find(k => THEMES[k][600].toLowerCase() === color) || 'green',
+      radius: parseInt(style.getPropertyValue('--radius'), 10),
+      small: style.getPropertyValue('--radius-sm'),
+      side: parseInt(style.getPropertyValue('--side-w'), 10) || 240,
+      tags: !document.body.classList.contains('no-tags'),
+      foot: !document.body.classList.contains('no-foot'),
+      wm: document.body.classList.contains('wm')
+    };
+  }
   const btnSettings = $('#btn-settings');
   if (btnSettings) btnSettings.onclick = () => drawer({
     title: '网站设置',
-    body: '<div class="stack" style="gap:16px">'
-      + '<div><div class="small" style="font-weight:650;margin-bottom:8px">主题颜色</div><div class="row" style="gap:10px" id="st-themes">'
-      + Object.keys(THEMES).map((k, i) => '<button data-theme="' + k + '" aria-label="' + k + '" style="width:28px;height:28px;border-radius:8px;border:2px solid ' + (i === 0 ? 'var(--ink-900)' : 'transparent') + ';cursor:pointer;background:' + THEMES[k][600] + '"></button>').join('')
-      + '</div></div>'
-      + '<div><div class="small" style="font-weight:650;margin-bottom:6px">页面圆角 <span class="muted" id="rd-val">12 px</span></div>'
-      + '<input type="range" min="0" max="20" value="12" id="rd" style="width:100%"></div>'
-      + '<div><div class="small" style="font-weight:650;margin-bottom:6px">菜单宽度 <span class="muted" id="sd-val">240 px</span></div>'
-      + '<input type="range" min="200" max="300" step="4" value="240" id="sd" style="width:100%"></div>'
-      + '<div class="between"><span class="small">标签页</span><button class="switch on" id="sw-tags" aria-label="标签页显示"></button></div>'
-      + '<div class="between"><span class="small">页脚</span><button class="switch on" id="sw-foot" aria-label="页脚显示"></button></div>'
-      + '<div class="between"><span class="small">水印</span><button class="switch" id="sw-wm" aria-label="水印显示"></button></div>'
-      + '<div class="hr"></div><button class="btn" id="st-reset">恢复默认配置</button></div>',
+    body: `<div class="stack" style="gap:16px">
+      <p class="page-desc">设置即时生效，仅影响当前页面。刷新后恢复默认外观。</p>
+      <div>主题颜色 · <span id="st-color"></span></div>
+      <div class="row" id="st-themes" style="gap:10px;flex-wrap:wrap">${Object.keys(THEMES).map(k =>
+        `<button class="btn" data-theme="${k}" aria-label="${names[k]}" style="background:${THEMES[k][600]};color:white"></button>`).join('')}</div>
+      <label>圆角大小 <span class="muted" id="rd-val"></span><input type="range" min="0" max="20" id="rd" style="width:100%"></label>
+      <label>桌面菜单宽度 <span class="muted" id="sd-val"></span><input type="range" min="200" max="300" step="4" id="sd" style="width:100%"></label>
+      ${[['tags','标签页'],['foot','页脚'],['wm','水印']].map(([key,label]) =>
+        `<div class="between"><span>${label}</span><button class="switch" role="switch" id="sw-${key}" aria-label="${label}显示"></button></div>`).join('')}
+      <div class="hr"></div><button class="btn" id="st-reset">恢复默认配置</button>
+      <button class="btn" id="st-undo" disabled>撤销恢复</button></div>`,
     onMount(el) {
-      const tag = el.querySelector('#sw-tags'), foot = el.querySelector('#sw-foot'), wm = el.querySelector('#sw-wm');
-      [tag, foot, wm].forEach(x => x.onclick = () => { x.classList.toggle('on'); sync(); });
-      el.querySelectorAll('[data-theme]').forEach(b => b.onclick = () => {
-        el.querySelectorAll('[data-theme]').forEach(x => x.style.borderColor = 'transparent');
-        b.style.borderColor = 'var(--ink-900)';
-        applyTheme(b.dataset.theme);
-      });
-      el.querySelector('#rd').oninput = (e) => { applyRadius(e.target.value); el.querySelector('#rd-val').textContent = e.target.value + ' px'; };
-      el.querySelector('#sd').oninput = (e) => { applySide(e.target.value); el.querySelector('#sd-val').textContent = e.target.value + ' px'; };
+      const find = selector => el.querySelector(selector);
+      const themes = el.querySelectorAll('[data-theme]');
+      find('#sd').disabled = matchMedia('(max-width: 900px)').matches;
+      const switches = {tags:'no-tags', foot:'no-foot', wm:'wm'};
+      let previous;
       function sync() {
-        document.body.classList.toggle('no-tags', !tag.classList.contains('on'));
-        document.body.classList.toggle('no-foot', !foot.classList.contains('on'));
-        document.body.classList.toggle('wm', wm.classList.contains('on'));
+        const current = readAppearance();
+        find('#st-color').textContent = names[current.theme];
+        themes.forEach(b => {
+          const active = b.dataset.theme === current.theme;
+          b.setAttribute('aria-pressed', String(active));
+          b.textContent = (active ? '✓ ' : '') + names[b.dataset.theme];
+        });
+        for (const [id, value] of [['rd',current.radius],['sd',current.side]]) {
+          find('#' + id).value = value;
+          find('#' + id).setAttribute('aria-valuetext', value + ' 像素');
+          find('#' + id + '-val').textContent = value + ' px';
+        }
+        for (const key of Object.keys(switches)) {
+          const b = find('#sw-' + key);
+          b.classList.toggle('on', current[key]);
+          b.setAttribute('aria-checked', String(current[key]));
+        }
+        find('#st-undo').disabled = !previous;
       }
-      el.querySelector('#st-reset').onclick = () => {
-        applyTheme('green'); applyRadius(12); applySide(240);
-        document.body.classList.remove('no-tags', 'no-foot', 'wm');
-        el.querySelectorAll('[data-theme]').forEach(x => x.style.borderColor = 'transparent');
-        const first = el.querySelector('[data-theme="green"]');
-        if (first) first.style.borderColor = 'var(--ink-900)';
-        el.querySelector('#rd').value = 12; el.querySelector('#rd-val').textContent = '12 px';
-        el.querySelector('#sd').value = 240; el.querySelector('#sd-val').textContent = '240 px';
-        tag.classList.add('on'); foot.classList.add('on'); wm.classList.remove('on');
-        toast('ok', '已恢复默认配置');
+      function change(fn) { previous = null; fn(); sync(); }
+      themes.forEach(b => b.onclick = () => change(() => applyTheme(b.dataset.theme)));
+      find('#rd').oninput = e => change(() => applyRadius(e.target.value));
+      find('#sd').oninput = e => change(() => applySide(e.target.value));
+      Object.entries(switches).forEach(([key, cls]) => {
+        find('#sw-' + key).onclick = () => change(() => document.body.classList.toggle(cls));
+      });
+      find('#st-reset').onclick = () => {
+        previous = previous || readAppearance();
+        for (const key of [...Object.keys(THEMES.green).map(n => '--brand-' + n), '--radius', '--radius-sm', '--side-w']) {
+          document.documentElement.style.removeProperty(key);
+        }
+        document.body.classList.remove(...Object.values(switches));
+        sync();
+        toast('ok', '已恢复默认外观，可以撤销');
       };
+      find('#st-undo').onclick = () => {
+        if (!previous) return;
+        applyTheme(previous.theme);
+        applyRadius(previous.radius);
+        document.documentElement.style.setProperty('--radius-sm', previous.small);
+        applySide(previous.side);
+        Object.entries(switches).forEach(([key, cls]) => document.body.classList.toggle(cls, key === 'wm' ? previous[key] : !previous[key]));
+        previous = null;
+        sync();
+        find('#st-reset').focus();
+      };
+      sync();
     }
   });
 })();

@@ -28,6 +28,12 @@ public final class EnergyMath {
         return MAP.containsKey(fuel);
     }
 
+    public static boolean usable(DeviceReading reading, String fuel) {
+        return "正常".equals(reading.getStatus()) && fuel != null && supported(fuel)
+                && reading.getQty() != null && reading.getQty().signum() >= 0
+                && (reading.getRate() == null || reading.getRate().signum() > 0);
+    }
+
     public static String unit(String fuel) {
         Conversion c = MAP.get(fuel);
         return c == null ? "" : c.unit();

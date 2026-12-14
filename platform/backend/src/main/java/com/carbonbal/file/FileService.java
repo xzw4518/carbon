@@ -23,6 +23,7 @@ import java.util.UUID;
 
 @Service
 public class FileService {
+    public static final String SUPPLIER_ACTIVITY = "supplier_activity";
     private static final DateTimeFormatter DIR = DateTimeFormatter.ofPattern("yyyy/MM");
 
     private final FileObjectMapper mapper;
@@ -96,6 +97,7 @@ public class FileService {
         return mapper.selectList(Wrappers.<FileObject>lambdaQuery()
                 .eq(FileObject::getOrgId, CurrentUser.orgId())
                 .eq(FileObject::getDisabled, 0)
+                .and(w -> w.isNull(FileObject::getBizType).or().ne(FileObject::getBizType, SUPPLIER_ACTIVITY))
                 .eq(bizType != null && !bizType.isBlank(), FileObject::getBizType, bizType)
                 .eq(bizId != null && !bizId.isBlank(), FileObject::getBizId, bizId)
                 .orderByDesc(FileObject::getId));
@@ -126,7 +128,7 @@ public class FileService {
     public void bind(List<Long> fileIds, String bizType, String bizId) {
         if (fileIds == null || fileIds.isEmpty()) return;
         for (Long id : fileIds.stream().filter(java.util.Objects::nonNull).distinct().toList()) {
-            meta(id);
+            requireGeneric(meta(id));
             mapper.update(null, Wrappers.<FileObject>lambdaUpdate()
                     .eq(FileObject::getId, id)
                     .set(FileObject::getBizType, bizType)
@@ -150,9 +152,18 @@ public class FileService {
     @Transactional
     public void remove(Long id) {
         FileObject o = meta(id);
+        requireGeneric(o);
         mapper.update(null, Wrappers.<FileObject>lambdaUpdate()
                 .eq(FileObject::getId, id).set(FileObject::getDisabled, 1));
         audit.record("file_object", id, "delete", o, null);
+    }
+
+    static void requireGeneric(FileObject file) {
+        if (isSupplierActivityType(file.getBizType())) throw BizException.notFound("文件不存在");
+    }
+
+    static boolean isSupplierActivityType(String type) {
+        return type != null && SUPPLIER_ACTIVITY.equalsIgnoreCase(type.strip());
     }
 
     /** 文件名清洗：只保留 basename，去掉路径分隔符与控制字符，限长 200（与列宽一致）。 */

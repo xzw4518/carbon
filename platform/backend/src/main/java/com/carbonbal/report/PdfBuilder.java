@@ -19,6 +19,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.Objects;
 import java.util.regex.Pattern;
 
 @Component
@@ -175,13 +176,32 @@ public class PdfBuilder {
             addHead(sum, new String[]{cn ? "指标" : "Metric", cn ? "数值" : "Value"}, th, headBg);
             addRow(sum, new String[]{cn ? "碳排放量（tCO2e）" : "Emission (tCO2e)", num(s.totalEmission())}, td);
             addRow(sum, new String[]{cn ? "工业产值（万元）" : "Output value", num(s.outputValue())}, td);
-            BigDecimal intensity = s.outputValue() == null || s.outputValue().signum() == 0
-                    ? null : s.totalTce().divide(s.outputValue(), 4, RoundingMode.HALF_UP);
-            addRow(sum, new String[]{cn ? "单位产值能耗（tce/万元）" : "Energy per output", num(intensity)}, td);
+            var intensity = s.intensity();
+            addRow(sum, new String[]{cn ? "单位产值能耗（tce/万元）" : "Energy per output", num(intensity.outputIntensity())}, td);
+            var added = intensity.valueAdded();
+            addRow(sum, new String[]{cn ? "工业增加值（万元）" : "Industrial value added",
+                    num(added == null ? null : added.amount())}, td);
+            addRow(sum, new String[]{cn ? "单位增加值能耗（tce/万元）" : "Energy per value added",
+                    num(intensity.valueAddedIntensity())}, td);
             BigDecimal carbonIntensity = s.outputValue() == null || s.outputValue().signum() == 0
                     ? null : s.totalEmission().divide(s.outputValue(), 4, RoundingMode.HALF_UP);
             addRow(sum, new String[]{cn ? "单位产值碳排放（tCO2e/万元）" : "Emission per output", num(carbonIntensity)}, td);
             doc.add(sum);
+            if (added != null) doc.add(meta((cn ? "增加值依据 " : "Value-added evidence ") + added.evidence(), small));
+            if (!intensity.products().isEmpty()) {
+                doc.add(section(cn ? "单位产品综合能耗" : "Energy per product", h2));
+                PdfPTable products = table(new float[]{2, 1.4f, 1.3f, 1.6f, 2.5f}, 100);
+                addHead(products, cn
+                        ? new String[]{"产品", "归属能耗 tce", "产量", "单位产品能耗", "计量或分摊依据"}
+                        : new String[]{"Product", "Energy tce", "Output", "Energy per unit", "Energy basis"}, th, headBg);
+                for (var p : intensity.products()) {
+                    var basis = p.basis();
+                    addRow(products, new String[]{p.product(), num(basis == null ? null : basis.amount()),
+                            num(p.quantity()) + " " + Objects.toString(p.unit(), ""), num(p.intensity()),
+                            basis == null ? "—" : basis.evidence()}, td);
+                }
+                doc.add(products);
+            }
 
             doc.add(section(cn ? "三、口径说明" : "3. Methodology", h2));
             doc.add(body(cn

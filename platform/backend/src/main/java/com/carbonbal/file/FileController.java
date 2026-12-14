@@ -32,6 +32,7 @@ public class FileController {
                               @RequestParam(required = false) String bizType,
                               @RequestParam(required = false) String bizId) {
         assertPage();
+        if (FileService.isSupplierActivityType(bizType)) throw BizException.pageForbidden();
         return ApiResponse.ok(service.store(file, bizType, bizId));
     }
 
@@ -46,6 +47,7 @@ public class FileController {
     public ResponseEntity<byte[]> download(@PathVariable Long id) {
         assertPage();
         FileObject o = service.meta(id);
+        FileService.requireGeneric(o);
         byte[] bytes = service.bytes(id);
         String encoded = URLEncoder.encode(o.getName(), StandardCharsets.UTF_8).replace("+", "%20");
         return ResponseEntity.ok()
@@ -53,6 +55,21 @@ public class FileController {
                 .header("X-Content-SHA256", o.getSha256())
                 .contentType(MediaType.APPLICATION_OCTET_STREAM)
                 .body(bytes);
+    }
+
+    /** 只内联 PDF，其他附件仍按原下载策略处理。 */
+    @GetMapping("/{id}/preview")
+    public ResponseEntity<byte[]> previewPdf(@PathVariable Long id) {
+        ResponseEntity<byte[]> source = download(id);
+        byte[] data = source.getBody();
+        if (data == null || data.length < 5 || !"%PDF-".equals(new String(data, 0, 5, StandardCharsets.US_ASCII))) {
+            return ResponseEntity.status(415).build();
+        }
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "inline")
+                .header(HttpHeaders.CACHE_CONTROL, "private, no-store")
+                .contentType(MediaType.APPLICATION_PDF)
+                .body(data);
     }
 
     @DeleteMapping("/{id}")

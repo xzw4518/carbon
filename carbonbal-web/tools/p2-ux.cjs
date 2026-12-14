@@ -1,0 +1,103 @@
+// 仅用于本机隔离 H2 浏览器验收
+const assert = require('node:assert/strict');
+const {runSuite, chromium, CHROME} = require('./check-ui.cjs');
+if (process.env.APP_URL !== 'http://127.0.0.1:18088/app/') throw Error('仅允许隔离服务');
+async function verify(page) {
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on('pageerror', e=>errors.push(e.message));
+  const loc = s => page.locator(s).first();
+  const click = s => loc(s).click();
+  const esc = () => page.keyboard.press('Escape');
+  await page.waitForFunction(() => window.__pagesReady && document.querySelector('#view .card'));
+  await click('#btn-settings');
+  const initial = await loc('#rd').inputValue();
+  await click('[data-theme="blue"]');
+  await loc('#rd').press('ArrowLeft');
+  await loc('#sd').press('ArrowRight');
+  await loc('#sw-tags').press('Space');
+  await esc();
+  await click('#btn-settings');
+  assert.equal(await loc('#rd').inputValue(), String(Number(initial)-1));
+  assert.equal(await loc('#sd').inputValue(),'244');
+  assert.equal(await loc('[data-theme="blue"]').getAttribute('aria-pressed'),'true');
+  assert.equal(await loc('#sw-tags').getAttribute('aria-checked'),'false');
+  await click('#st-reset');
+  assert.equal(await loc('#rd').inputValue(),initial);
+  assert.equal(await loc('#sw-tags').getAttribute('aria-checked'),'true');
+  await click('#st-undo');
+  assert.equal(await loc('#sw-tags').getAttribute('aria-checked'),'false');
+  await click('#st-reset');
+  await esc();
+  console.log('PASS 设置、键盘、重开、恢复与撤销');
+  await page.goto(process.env.APP_URL+'#/carbon-economize/management-situation/list');
+  await loc('#g-table [data-view]').waitFor();
+  await loc('[data-filter="kw"]').fill('设备动力部');
+  for (const [year,owner] of [['2025','王强'],['2026','李国强']]) {
+    await loc('[data-filter="year"]').fill(year);
+    await click('#g-search');
+    await page.locator('#g-table tbody tr').filter({hasText:owner}).first().waitFor();
+    const text=await loc('#g-table').innerText();
+    assert.ok(text.includes(year) && !text.includes('0512-'));
+    assert.ok(text.includes('已登记'));
+    const exported=page.waitForResponse(r=>r.url().includes('export?resource=energy-mgmt'));
+    await click('#g-export');
+    const response=await exported;
+    assert.equal(response.status(),200);
+    const csv=await response.text();
+    assert.ok(csv.includes(owner) && !csv.includes(year==='2025'?'李国强':'王强'));
+    assert.equal(new URL(response.url()).searchParams.get('from'),year+'-01-01');
+    assert.equal(new URL(response.url()).searchParams.get('keyword'),'设备动力部');
+    await click('#g-table [data-view]');
+    const details=await loc('.modal-body').innerText();
+    assert.ok(details.includes(owner) && details.includes('制度与备案') && details.includes('实际填报人'));
+    await esc();
+  }
+  await page.setViewportSize({width:390,height:844});
+  await click('#btn-settings');
+  assert.equal(await loc('#sd').isDisabled(),true);
+  assert.equal(await loc('#sd').inputValue(),'240');
+  await esc();
+  await click('#g-table [data-view]');
+  assert.ok(await loc('.modal-body').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await esc();
+  await loc('[data-filter="year"]').fill('1999');
+  await click('#g-search');
+  await page.getByText('未查到登记记录').waitFor();
+  await loc('[data-filter="year"]').fill('26');
+  await click('#g-search');
+  await page.getByText(/请输入四位填报年度/).first().waitFor();
+  console.log('PASS 两年切换、导出条件、分组详情、窄屏与年度校验');
+  await page.setViewportSize({width:1440,height:950});
+  await page.goto('http://127.0.0.1:18088/console');
+  await click('[data-tab="reading"]');
+  const id=await loc('[data-read-audit]').getAttribute('data-read-audit');
+  const audit=page.waitForResponse(r=>r.url().includes('/audit-logs?') && r.url().includes('entityId='));
+  await click('[data-read-audit]');
+  const resp=await audit;
+  const qs = new URL(resp.url()).searchParams;
+  assert.equal(qs.get('entityId'),id);
+  assert.equal(qs.get('entity'),'device_reading');
+  assert.equal(await loc('#auEntity option:checked').textContent(),'设备读数');
+  assert.equal(resp.status(),200);
+  await page.route(/\/audit-logs\?/,async route=>{
+    const response=await route.fetch();
+    const json=await response.json();
+    json.body={total:2,rows:[{entity:'device_reading',entityId:id},{entity:'legacy_code',entityId:'99'}]};
+    await route.fulfill({response,json});
+  });
+  await loc('#auEntity').selectOption('');
+  await loc('#auId').fill('');
+  await click('#auQuery');
+  await loc('#auTable details').waitFor();
+  assert.match(await loc('#auTable').innerText(),/legacy_code/);
+  await click('#auTable summary');
+  assert.match(await loc('#auTable').innerText(),/device_reading/);
+  assert.deepEqual(errors,[]);
+  console.log('PASS 读数跳审计、精确编号，模拟未知编码与详情');
+}
+(async()=>{
+  const browser=await chromium.launch({headless:true,executablePath:CHROME});
+  try { await runSuite(browser,'p2',verify); } finally { await browser.close(); }
+})().catch(e=>{console.error(e);process.exitCode=1;});
+

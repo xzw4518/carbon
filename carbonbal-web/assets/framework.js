@@ -74,30 +74,70 @@
     setTimeout(() => node.remove(), 3600);
   }
 
+  const dialogs = [];
+  let dialogId = 0;
+
+  function manageDialog(panel, remove, onClose) {
+    const origin = document.activeElement;
+    const titleId = 'dialog-title-' + ++dialogId;
+    panel.querySelector('.modal-title').id = titleId;
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-modal', 'true');
+    panel.setAttribute('aria-labelledby', titleId);
+    panel.tabIndex = -1;
+    const previous = dialogs.at(-1);
+    if (previous) previous.inert = true;
+    dialogs.push(panel);
+    document.body.style.overflow = 'hidden';
+    let done = false;
+    const close = () => {
+      if (done) return; done = true;
+      const wasTop = dialogs.at(-1) === panel;
+      dialogs.splice(dialogs.indexOf(panel), 1);
+      remove();
+      if (!dialogs.length) document.body.style.overflow = '';
+      document.removeEventListener('keydown', onKey);
+      if (wasTop) {
+        const active = dialogs.at(-1);
+        if (active) active.inert = false;
+        if (origin?.isConnected && (!active || active.contains(origin))) origin.focus();
+        else active?.querySelector('[data-close]').focus();
+      }
+      onClose && onClose();
+    };
+    const onKey = e => {
+      if (e.defaultPrevented || dialogs.at(-1) !== panel) return;
+      if (e.key === 'Escape') { e.preventDefault(); close(); return; }
+      if (e.key !== 'Tab') return;
+      const targets = [...panel.querySelectorAll('button, a[href], input, select, textarea, summary, [tabindex]')]
+        .filter(el => el.tabIndex >= 0 && !el.matches(':disabled') && el.getClientRects().length && getComputedStyle(el).visibility === 'visible');
+      const edge = e.shiftKey ? targets[0] : targets.at(-1);
+      if (!panel.contains(document.activeElement) || document.activeElement === panel || document.activeElement === edge) {
+        e.preventDefault();
+        ((e.shiftKey ? targets.at(-1) : targets[0]) || panel).focus();
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    panel.querySelectorAll('[data-close]').forEach(b => b.onclick = close);
+    return { close, focus: () => {
+      if (dialogs.at(-1) === panel && !panel.contains(document.activeElement)) panel.querySelector('[data-close]').focus();
+    } };
+  }
+
   function modal({ title, body, foot = '', width = 620, onMount, onClose }) {
     const wrap = document.createElement('div');
     wrap.className = 'overlay';
-    wrap.innerHTML = `<div class="modal" style="width:${width}px" role="dialog" aria-modal="true">
+    wrap.innerHTML = `<div class="modal" style="width:${width}px">
       <div class="modal-head"><h3 class="modal-title">${esc(title)}</h3>
         <button class="icon-btn modal-x" data-close aria-label="关闭">${icon('x', 16)}</button></div>
       <div class="modal-body">${body}</div>
       ${foot ? `<div class="modal-foot">${foot}</div>` : ''}</div>`;
     document.body.appendChild(wrap);
-    document.body.style.overflow = 'hidden';
-    let done = false;
-    const close = () => {
-      if (done) return; done = true;
-      wrap.remove();
-      if (!document.querySelector('.overlay')) document.body.style.overflow = '';
-      document.removeEventListener('keydown', onKey);
-      onClose && onClose();
-    };
-    const onKey = (e) => { if (e.key === 'Escape') close(); };
-    document.addEventListener('keydown', onKey);
+    const { close, focus } = manageDialog(wrap.firstElementChild, () => wrap.remove(), onClose);
     wrap.addEventListener('mousedown', (e) => { if (e.target === wrap) close(); });
-    wrap.querySelectorAll('[data-close]').forEach(b => b.onclick = close);
     onMount && onMount(wrap, close);
     enhanceForm(wrap);
+    focus();
     return { el: wrap, close };
   }
 
@@ -127,15 +167,32 @@
       <button class="icon-btn right" data-close aria-label="关闭">${icon('x', 16)}</button></div>
       <div class="drawer-body">${body}</div>`;
     document.body.append(mask, d);
-    document.body.style.overflow = 'hidden';
-    const close = () => { mask.remove(); d.remove(); document.body.style.overflow = ''; document.removeEventListener('keydown', onKey); };
-    const onKey = (e) => { if (e.key === 'Escape') close(); };
-    document.addEventListener('keydown', onKey);
+    const { close, focus } = manageDialog(d, () => { mask.remove(); d.remove(); });
     mask.onclick = close;
-    d.querySelector('[data-close]').onclick = close;
     onMount && onMount(d, close);
     enhanceForm(d);
+    focus();
     return { el: d, close };
+  }
+
+  function filePicker(id, name, label, { accept = '.csv,text/csv', subject = 'CSV 文件', required = true } = {}) {
+    return `<div class="stack" data-file-picker="${esc(subject)}">
+      <div class="field">
+        <span class="small muted" id="${esc(id)}-label">${esc(label)}</span>
+        <button type="button" class="btn" aria-describedby="${esc(id)}-label" data-file-pick>
+          ${icon('upload', 16)} <span>上传 ${esc(subject)}</span>
+        </button>
+        <input id="${esc(id)}" name="${esc(name)}" type="file" accept="${esc(accept)}" ${required ? 'required' : ''} hidden>
+      </div>
+      <div class="file-chip hide" data-file-chip>
+        <span class="file-name" aria-live="polite"></span>
+        <button type="button" class="btn btn-sm btn-ghost" data-file-remove>移除文件</button>
+      </div>
+    </div>`;
+  }
+
+  function bindFilePicker(scope, commit, preview, reset) {
+    return CsvImport.bind(scope.querySelector('[data-file-picker]'), commit, preview, reset);
   }
 
   function busy(btn, label = '处理中') {
@@ -294,7 +351,7 @@
     const mode = o.mode || 'date', from = o.from || '', to = o.to || '';
     const val = from ? from + ' ~ ' + (to || '') : '';
     return `<div class="pick rp" data-rp="${mode}" data-from="${from}" data-to="${to}">
-      <input class="input" readonly value="${esc(val)}" placeholder="${esc(o.ph || (mode === 'year' ? '选择年份范围' : mode === 'month' ? '选择月份范围' : '选择日期范围'))}">
+      <input class="input" readonly aria-label="${esc(o.label || o.ph || (mode === 'year' ? '年份范围' : mode === 'month' ? '月份范围' : '日期范围'))}" value="${esc(val)}" placeholder="${esc(o.ph || (mode === 'year' ? '选择年份范围' : mode === 'month' ? '选择月份范围' : '选择日期范围'))}">
       <span class="pick-ico">${CAL_ICO}</span>
       <div class="pick-pop floating rp-pop"><div class="pick-head"><button type="button" data-rp-prev aria-label="上一页">‹</button><b class="rp-title"></b><button type="button" data-rp-next aria-label="下一页">›</button></div><div class="rp-body"></div></div>
     </div>`;
@@ -391,16 +448,16 @@
   }
 
   /** 选项支持字符串或 {value,label}：标签与原值不同的下拉必须传对象，否则会丢 value。 */
-  function formSelect(name, opts, val, disabled) {
+  function formSelect(name, opts, val, disabled, allowEmpty = false) {
     const list = (opts || [])
       .map(x => (x && typeof x === 'object')
-        ? { value: String(x.value == null ? '' : x.value), label: String(x.label == null ? x.value : x.label) }
+        ? { value: String(x.value == null ? '' : x.value), label: String(x.label == null ? x.value : x.label), disabled: x.disabled }
         : { value: String(x), label: String(x) })
-      .filter(x => x.value !== '');
-    const cur = val == null || val === '' ? null : list.find(x => x.value === String(val));
+      .filter(x => allowEmpty || x.value !== '');
+    const cur = val == null ? null : list.find(x => x.value === String(val));
     return `<div class="sel fsel" data-fsel>
       <button type="button" class="sel-trigger" ${disabled ? 'disabled' : ''}><span>${cur ? esc(cur.label) : '请选择'}</span>${CHEV}</button>
-      <div class="sel-pop">${list.map(x => `<button type="button" data-v="${esc(x.value)}" class="${cur && x.value === cur.value ? 'on' : ''}">${esc(x.label)}<i>✓</i></button>`).join('')}</div>
+      <div class="sel-pop">${list.map(x => `<button type="button" data-v="${esc(x.value)}" class="${cur && x.value === cur.value ? 'on' : ''}" ${x.disabled ? 'disabled' : ''}>${esc(x.label)}<i aria-hidden="true">✓</i></button>`).join('')}</div>
       <input type="hidden" name="${esc(name || '')}" value="${esc(cur ? cur.value : '')}">
     </div>`;
   }
@@ -411,22 +468,49 @@
       <div class="pick-pop fdate-pop"><div class="pick-head"><button type="button" data-fd-prev aria-label="上个月">‹</button><b></b><button type="button" data-fd-next aria-label="下个月">›</button></div><div class="rp-body"></div></div>
     </div>`;
   }
+  function setPopup(trigger, pop, open) {
+    pop.classList.toggle('open', open);
+    trigger.classList.toggle('open', open);
+    trigger.setAttribute('aria-expanded', String(open));
+  }
+
+  function bindPopupKeys(box, trigger, pop, open) {
+    trigger.setAttribute('aria-expanded', 'false');
+    box.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && pop.classList.contains('open')) {
+        e.preventDefault();
+        setPopup(trigger, pop, false);
+        trigger.focus();
+      } else if (e.target === trigger && e.key === 'ArrowDown' && !trigger.disabled) {
+        e.preventDefault();
+        open();
+        (pop.querySelector('.on:not(:disabled)') || pop.querySelector('button:not(:disabled)'))?.focus();
+      }
+    });
+    box.addEventListener('focusout', e => {
+      if (!box.contains(e.relatedTarget)) setPopup(trigger, pop, false);
+    });
+  }
+
   function bindFormWidgets(scope) {
     scope.querySelectorAll('[data-fsel]').forEach(box => {
       if (box.dataset.bound) return; box.dataset.bound = '1';
       const trig = box.querySelector('.sel-trigger'), pop = box.querySelector('.sel-pop'), inp = box.querySelector('input'), lab = trig.querySelector('span');
       if (trig.disabled) return;
-      trig.onclick = e => { e.stopPropagation(); pop.classList.toggle('open'); trig.classList.toggle('open'); };
+      const setOpen = open => setPopup(trig, pop, open);
+      bindPopupKeys(box, trig, pop, () => setOpen(true));
+      trig.onclick = () => setOpen(!pop.classList.contains('open'));
       pop.querySelectorAll('[data-v]').forEach(o => o.onclick = ev => {
         ev.stopPropagation();
         inp.value = o.dataset.v;
-        lab.textContent = (o.textContent || o.dataset.v).replace('✓', '').trim();
+        lab.textContent = o.firstChild.textContent.trim();
         const f0 = box.closest('.field'); if (f0) { f0.classList.remove('error'); const em = f0.querySelector('.err-msg'); if (em) em.textContent = ''; }
         pop.querySelectorAll('[data-v]').forEach(x => x.classList.remove('on')); o.classList.add('on');
-        pop.classList.remove('open'); trig.classList.remove('open');
+        setOpen(false);
+        trig.focus();
         inp.dispatchEvent(new Event('input', { bubbles: true }));
       });
-      scope.addEventListener('click', e => { if (!e.target.closest('[data-fsel]')) { pop.classList.remove('open'); trig.classList.remove('open'); } });
+      scope.addEventListener('click', e => { if (!box.contains(e.target)) setOpen(false); });
     });
     scope.querySelectorAll('[data-fdate]').forEach(box => {
       if (box.dataset.bound) return; box.dataset.bound = '1';
@@ -465,22 +549,33 @@
       if (box.dataset.bound) return; box.dataset.bound = '1';
       const inp = box.querySelector('input'), pop = box.querySelector('.pick-pop'), head = box.querySelector('.pick-head b'), grid = box.querySelector('.pick-grid');
       if (inp.disabled) return;
-      const nowYm = localMonth();
-      let y = Number((inp.value || nowYm).slice(0, 4));
+      if (box.hasAttribute('data-readonly')) return;
+      let y;
       const pad = n => String(n).padStart(2, '0');
       const paint = () => {
         head.textContent = y + ' 年';
         grid.innerHTML = Array.from({ length: 12 }, (_, i) => { const m = pad(i + 1); return `<button type="button" data-m="${m}" class="${inp.value === y + '-' + m ? 'on' : ''}">${i + 1}月</button>`; }).join('');
         grid.querySelectorAll('[data-m]').forEach(b => b.onclick = ev => {
           ev.stopPropagation();
-          inp.value = y + '-' + b.dataset.m; pop.classList.remove('open');
+          inp.value = y + '-' + b.dataset.m; setPopup(inp, pop, false);
+          inp.focus();
           inp.dispatchEvent(new Event('input', { bubbles: true }));
           const f0 = box.closest('.field'); if (f0) { f0.classList.remove('error'); const em = f0.querySelector('.err-msg'); if (em) em.textContent = ''; }
         });
       };
-      inp.onclick = () => { if (!pop.classList.contains('open')) { paint(); pop.classList.add('open'); } else pop.classList.remove('open'); };
+      const open = () => {
+        if (pop.classList.contains('open')) return;
+        y = Number((inp.value || localMonth()).slice(0, 4));
+        paint();
+        setPopup(inp, pop, true);
+      };
+      bindPopupKeys(box, inp, pop, open);
+      inp.onclick = () => { if (pop.classList.contains('open')) setPopup(inp, pop, false); else open(); };
+      inp.addEventListener('keydown', e => {
+        if (['Enter', ' '].includes(e.key)) { e.preventDefault(); inp.click(); }
+      });
       box.querySelectorAll('[data-my]').forEach(b => b.onclick = ev => { ev.stopPropagation(); y += Number(b.dataset.my); paint(); });
-      scope.addEventListener('click', e => { if (!e.target.closest('[data-mpick]')) pop.classList.remove('open'); });
+      scope.addEventListener('click', e => { if (!box.contains(e.target)) setPopup(inp, pop, false); });
     });
   }
   /**
@@ -489,9 +584,18 @@
    * 选项会被动态重填的下拉加 data-native，不做替换。
    */
   function enhanceForm(scope) {
-    scope.querySelectorAll('select.select').forEach(sel => {
+    scope.querySelectorAll('select.select, select[data-ui-select]').forEach(sel => {
       if (sel.dataset.enhanced) return; sel.dataset.enhanced = '1';
       if (sel.hasAttribute('data-native')) return;
+      if (sel.hasAttribute('data-ui-select')) {
+        const opts = [...sel.options].map(o => ({ value: o.value, label: o.text.trim(), disabled: o.disabled }));
+        enhanceControl(sel, formSelect('', opts, sel.value, sel.disabled, true), (widget, value) => {
+          const options = [...widget.querySelectorAll('[data-v]')];
+          options.forEach(option => option.classList.toggle('on', option.dataset.v === value));
+          widget.querySelector('.sel-trigger span').textContent = opts.find(option => option.value === value)?.label || '请选择';
+        });
+        return;
+      }
       const opts = [...sel.options].map(o => ({ value: o.value, label: o.text.trim() }));
       const box = document.createElement('div');
       box.innerHTML = formSelect(sel.name, opts, sel.value, sel.disabled);
@@ -519,13 +623,71 @@
         inp.dispatchEvent(new Event('change', { bubbles: true }));
       });
     });
+    scope.querySelectorAll('input[type="month"][data-ui-month]').forEach(input => {
+      if (input.dataset.enhanced) return;
+      input.dataset.enhanced = '1';
+      const widget = enhanceControl(input, formMonth('', input.value), (box, value) => { box.querySelector('input').value = value; });
+      if (input.readOnly) widget.setAttribute('data-readonly', '');
+      widget.querySelector('input').disabled = input.disabled;
+    });
     bindFormWidgets(scope);
+    bindMonthPickers(scope);
+  }
+
+  function enhanceControl(native, html, update) {
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    const widget = template.content.firstElementChild;
+    const proxy = widget.querySelector('input');
+    const trigger = widget.querySelector('.sel-trigger') || proxy;
+    proxy.removeAttribute('name');
+    const label = native.labels?.[0];
+    if (label && native.id) {
+      trigger.id = native.id + '-picker';
+      label.htmlFor = trigger.id;
+      if (trigger !== proxy) {
+        const selected = trigger.querySelector('span');
+        label.id ||= trigger.id + '-label';
+        selected.id = trigger.id + '-value';
+        trigger.setAttribute('aria-labelledby', label.id + ' ' + selected.id);
+      }
+    }
+    if (native.required) trigger.setAttribute('aria-required', 'true');
+    native.after(widget);
+    native.hidden = true;
+    proxy.addEventListener('input', () => {
+      if (native.value === proxy.value) return;
+      native.value = proxy.value;
+      native.dispatchEvent(new Event('input', { bubbles: true }));
+      native.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    native.addEventListener('change', () => update(widget, native.value));
+    native.addEventListener('invalid', event => {
+      event.preventDefault();
+      trigger.setAttribute('aria-invalid', 'true');
+      widget.closest('.field')?.classList.add('error');
+      if (native.form?.querySelector(':invalid') === native) trigger.focus();
+    });
+    trigger.addEventListener('focus', () => {
+      if (native.validity.valid) trigger.removeAttribute('aria-invalid');
+    });
+    return widget;
   }
 
   function pdfPreview(title, url) {
+    const controller = new AbortController();
     modal({
       title: title || '报告预览', width: 900,
-      body: `<div class="pdf-frame"><iframe src="${esc(url)}" title="PDF 预览"></iframe></div>`,
+      body: `<div data-document>正在加载正文…</div>`,
+      onClose: () => controller.abort(),
+      async onMount(wrap) {
+        const host = wrap.querySelector('[data-document]');
+        try {
+          const res = await fetch(url, { signal: controller.signal });
+          if (!res.ok) throw new Error();
+          await renderAttachmentPdf(host, await res.blob(), controller.signal);
+        } catch { if (!controller.signal.aborted) host.textContent = '无法预览，请在新窗口查看。'; }
+      },
       foot: `<a class="btn" href="${esc(url)}" target="_blank" rel="noopener">新窗口打开</a><button class="btn btn-primary" data-close>关闭</button>`
     });
   }
@@ -536,13 +698,28 @@
     if (active && !openTabs.some(t => t.path === active)) openTabs.push({ path: active, title });
     const host = document.getElementById('tags');
     if (!host) return;
-    host.innerHTML = openTabs.map(t => `<span class="tag-item ${t.path === active ? 'active' : ''}" data-path="${esc(t.path)}">${esc(t.title)}${t.path === home.path ? '' : `<b data-close="${esc(t.path)}" aria-label="关闭">×</b>`}</span>`).join('')
-      + `<button class="tag-more" id="tag-more" aria-label="页签操作" title="页签操作">▾</button>`
-      + `<div class="tag-menu" id="tag-menu">
+    const sameRoute = host.dataset.active === (active || '') && host.dataset.home === home.path;
+    const menuOpen = sameRoute && !!host.querySelector('.tag-menu.open');
+    const scrollLeft = host.querySelector('.tag-scroll')?.scrollLeft || 0;
+    host.dataset.active = active || '';
+    host.dataset.home = home.path;
+    host.innerHTML = '<div class="tag-scroll">' + openTabs.map(t => `<span class="tag-item ${t.path === active ? 'active' : ''}" data-path="${esc(t.path)}">${esc(t.title)}${t.path === home.path ? '' : `<b data-close="${esc(t.path)}" aria-label="关闭">×</b>`}</span>`).join('') + '</div>'
+      + `<button type="button" class="tag-more" id="tag-more" aria-label="页签操作" title="页签操作" aria-expanded="${menuOpen}" aria-controls="tag-menu">▾</button>`
+      + `<div class="tag-menu${menuOpen ? ' open' : ''}" id="tag-menu">
+          <input class="input tab-filter" aria-label="搜索已打开页签" placeholder="搜索已打开页签">
+          ${openTabs.map(t => `<button data-tab-path="${esc(t.path)}">${esc(t.title)}</button>`).join('')}
           <button data-act="close">关闭当前</button>
           <button data-act="others">关闭其他</button>
           <button data-act="all">关闭全部</button>
         </div>`;
+    const scroll = host.querySelector('.tag-scroll');
+    scroll.scrollLeft = scrollLeft;
+    const selected = scroll.querySelector('.active');
+    if (selected && !sameRoute) {
+      const left = selected.getBoundingClientRect().left - scroll.getBoundingClientRect().left;
+      if (left < 0) scroll.scrollLeft += left;
+      else if (left + selected.offsetWidth > scroll.clientWidth) scroll.scrollLeft += left + selected.offsetWidth - scroll.clientWidth;
+    }
     host.querySelectorAll('.tag-item').forEach(el => el.onclick = (e) => {
       if (e.target.dataset.close) return;
       location.hash = el.dataset.path;
@@ -556,7 +733,18 @@
       else renderTags(active, title);
     });
     const more = host.querySelector('#tag-more'), menu = host.querySelector('#tag-menu');
-    if (more) more.onclick = (e) => { e.stopPropagation(); menu.classList.toggle('open'); };
+    const filter = menu.querySelector('.tab-filter');
+    const entries = menu.querySelectorAll('[data-tab-path]');
+    filter.oninput = () => entries.forEach(el => { el.style.display = el.textContent.includes(filter.value.trim()) ? '' : 'none'; });
+    entries.forEach(el => el.onclick = () => {
+      menu.classList.remove('open');
+      more.setAttribute('aria-expanded','false');
+      go(el.dataset.tabPath);
+    });
+    if (more) more.onclick = (e) => {
+      e.stopPropagation();
+      more.setAttribute('aria-expanded', String(menu.classList.toggle('open')));
+    };
     if (menu) menu.querySelectorAll('[data-act]').forEach(b => b.onclick = () => {
       const act = b.dataset.act;
       if (act === 'close') {
@@ -569,6 +757,7 @@
         openTabs.splice(1);
       }
       menu.classList.remove('open');
+      more.setAttribute('aria-expanded', 'false');
       const target = openTabs.find(t => t.path === active) ? active : openTabs[openTabs.length - 1].path;
       if (target === active) renderTags(active, title);
       else location.hash = target;
@@ -576,7 +765,10 @@
   }
   document.addEventListener('click', (e) => {
     if (e.target.closest('.tag-menu') || e.target.closest('.tag-more')) return;
-    document.querySelectorAll('.tag-menu.open').forEach(m => m.classList.remove('open'));
+    document.querySelectorAll('.tag-menu.open').forEach(m => {
+      m.classList.remove('open');
+      m.parentElement.querySelector('.tag-more')?.setAttribute('aria-expanded', 'false');
+    });
   });
 
   const go = (p) => { location.hash = p; };
@@ -600,7 +792,14 @@
       const id = b.id || '';
       if (/export/i.test(id) || b.dataset.dl) {
         b.addEventListener('click', (e) => {
-          if (!can('export')) { e.preventDefault(); e.stopImmediatePropagation(); toast('err', '对不起，您没有权限访问此内容哦~'); }
+          // 仅能源管理台账允许有该页权限的成员导出，服务端按角色脱敏并校验页面权限。
+          const managementExport = id === 'g-export' && state.route === '/carbon-economize/management-situation/list'
+            && (state.pages || []).some(p => p === '*' || p === 'energy.mgmt');
+          if (!can('export') && !managementExport) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            toast('err', '当前账号没有导出或下载权限');
+          }
         }, true);
       }
       if (id === 'r-gen' || id === 'gretry') {
@@ -636,8 +835,9 @@
       $('#view').innerHTML = `<div class="page"><section class="card"><div class="card-body">
         <div class="tb-empty">${icon('lock')}<div>页面不存在（404）</div>
         <div class="small">链接可能已失效，请从左侧菜单重新进入</div>
-        <button class="btn btn-primary" style="margin-top:12px" onclick="location.hash='#${home.path}'">返回${home.title}</button>
+        <button class="btn btn-primary" style="margin-top:12px" data-return-home>返回${home.title}</button>
         </div></div></section></div>`;
+      $('#view [data-return-home]').onclick = () => go(home.path);
       window.scrollTo(0, 0);
       return;
     }
@@ -678,9 +878,12 @@
       $('#crumb-group').textContent = '';
       view.innerHTML = `<div class="page"><section class="card"><div class="card-body">
         <div class="tb-empty">${icon('lock')}<div>没有该功能的访问权限</div>
-        <div class="small">请联系租户管理员调整角色页面，或返回${home.title}</div>
-        <button class="btn btn-primary" style="margin-top:12px" onclick="location.hash='#${home.path}'">返回${home.title}</button>
+        <div class="small">${path === '/carbon-monitor' ? '此入口暂不可用。' : '请联系管理员核对当前企业和角色的页面权限。'}</div>
+        ${path === '/carbon-monitor' && !state.platformAdmin ? [['device.list','设备状态','device'],['device.data','设备读数','device-data']]
+          .filter(([code]) => canSeePage(code)).map(([,label,key]) => `<a class="btn" href="#/carbon-facility/${key}/list">${label}</a>`).join('') : ''}
+        <button class="btn btn-primary" style="margin-top:12px" data-return-home>返回${home.title}</button>
         </div></div></section></div>`;
+      view.querySelector('[data-return-home]').onclick = () => go(home.path);
       return;
     }
     view.innerHTML = `<div class="page"><div class="skel" style="height:26px;width:200px;margin-bottom:14px"></div>
@@ -688,9 +891,17 @@
       <div class="skel" style="height:260px;margin-top:12px"></div></div>`;
     await sleep(160);
     if (state.route !== path) return;
-    view.innerHTML = cfg.render();
-    cfg.mount && cfg.mount(view);
-    applyRole(view);
+    try {
+      view.innerHTML = cfg.render();
+      if (cfg.mount) await cfg.mount(view);
+      if (state.route !== path) return;
+      applyRole(view);
+    } catch (err) {
+      if (state.route !== path) return;
+      view.innerHTML = `<section class="card"><div class="card-body" role="alert">页面加载失败。${esc(err.message || '')}
+        <button class="btn" data-retry-page>重试</button></div></section>`;
+      view.querySelector('[data-retry-page]').onclick = () => render();
+    }
     window.scrollTo(0, 0);
   }
 
@@ -700,5 +911,16 @@
     render();
   });
 
-  window.UI = { $, $$, esc, num, int, icon, toast, modal, confirm, drawer, busy, sleep, linePath, trendChart, donut, barChart, pager, bindPager, route, go, render, state, routes, can, linkedMonths, rangePicker, bindRangePickers, selectMenu, bindSelects, resetSelects, formSelect, formDate, formMonth, bindMonthPickers, enhanceForm, pdfPreview };
+  // 仅格式化展示文本，保留接口精度和缺失值。
+  const groupNumber = v => v == null || v === '' ? '—' : String(v).replace(/^(-?)(\d+)(?=\.|$)/,
+    (_, sign, digits) => sign + digits.replace(/\B(?=(\d{3})+(?!\d))/g, ','));
+  const carbonUnit = unit => String(unit || '').replaceAll('CO2e', 'CO₂e');
+  const differenceTag = delta => delta == null || delta === '' || !Number.isFinite(Number(delta))
+    ? '<span class="tag tag-muted">待核对</span>'
+    : Number(delta) === 0 ? '<span class="tag tag-ok">核对一致</span>' : '<span class="tag tag-warn">差异待核对</span>';
+  window.UI = { groupNumber, carbonUnit, differenceTag, $, $$, esc, num, int, icon, toast, modal, confirm, drawer, filePicker, bindFilePicker, busy, sleep, linePath, trendChart, donut, barChart, pager, bindPager, route, go, render, state, routes, can, linkedMonths, rangePicker, bindRangePickers, selectMenu, bindSelects, resetSelects, formSelect, formDate, formMonth, bindMonthPickers, enhanceForm, pdfPreview };
+  UI.attachments = createAttachmentUI({ esc, modal, download: async path => {
+    try { await CarbonAPI.download(path); }
+    catch (e) { toast('err', '附件下载失败', e.message); }
+  } });
 })();

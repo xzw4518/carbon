@@ -1,6 +1,7 @@
 package com.carbonbal.analysis;
 
 import com.carbonbal.common.BizException;
+import com.carbonbal.common.Csv;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.BufferedReader;
@@ -36,7 +37,7 @@ final class EnergyBoundaryCsv {
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(
                 file.getInputStream(), StandardCharsets.UTF_8.newDecoder()))) {
             String first = reader.readLine();
-            if (first == null || !HEADERS.equals(cells(first.replaceFirst("^\uFEFF", "")))) {
+            if (first == null || !HEADERS.equals(Csv.parseSingleLine(first.replaceFirst("^\uFEFF", "")))) {
                 throw BizException.validation("表头与月度边界计量模板不一致");
             }
             int line = 1;
@@ -60,7 +61,7 @@ final class EnergyBoundaryCsv {
     private static Row row(int line, String raw) {
         String period = null;
         try {
-            List<String> cols = cells(raw);
+            List<String> cols = Csv.parseSingleLine(raw);
             if (cols.size() != HEADERS.size()) throw BizException.validation("列数与模板不一致");
             period = EnergyBoundaryWorkflow.month(cols.get(0));
             var data = EnergyBoundaryWorkflow.validate(new EnergyBoundaryWorkflow.Data(
@@ -78,44 +79,5 @@ final class EnergyBoundaryCsv {
             throw BizException.validation("计量值须为非负数，最多 14 位整数和 4 位小数");
         }
         return new BigDecimal(value);
-    }
-
-    // 支持双引号和字段内的逗号，来源依据在模板中使用单行。
-    private static List<String> cells(String line) {
-        if (line.length() > 6000) throw BizException.validation("单行内容过长");
-        List<String> list = new ArrayList<>();
-        int i = 0;
-        while (true) {
-            StringBuilder value = new StringBuilder();
-            if (i < line.length() && line.charAt(i) == '"') {
-                i++;
-                boolean closed = false;
-                while (i < line.length()) {
-                    char ch = line.charAt(i++);
-                    if (ch != '"') {
-                        value.append(ch);
-                    } else if (i < line.length() && line.charAt(i) == '"') {
-                        value.append('"');
-                        i++;
-                    } else {
-                        closed = true;
-                        break;
-                    }
-                }
-                if (!closed || (i < line.length() && line.charAt(i) != ',')) {
-                    throw BizException.validation("CSV 引号格式错误，来源依据请填写在一行内");
-                }
-            } else {
-                int end = line.indexOf(',', i);
-                if (end < 0) end = line.length();
-                String cell = line.substring(i, end);
-                if (cell.indexOf('"') >= 0) throw BizException.validation("CSV 引号格式错误");
-                value.append(cell);
-                i = end;
-            }
-            list.add(value.toString().trim());
-            if (i == line.length()) return list;
-            i++;
-        }
     }
 }

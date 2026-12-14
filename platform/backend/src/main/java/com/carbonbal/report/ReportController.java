@@ -49,6 +49,14 @@ public class ReportController {
         return ApiResponse.ok(service.detail(id));
     }
 
+    @GetMapping("/{id}/preview")
+    public ResponseEntity<byte[]> preview(@PathVariable Long id) {
+        Report r = service.download(id);
+        return ResponseEntity.ok().header(HttpHeaders.CONTENT_DISPOSITION, "inline")
+                .header(HttpHeaders.CACHE_CONTROL, "private, no-store")
+                .contentType(MediaType.APPLICATION_PDF).body(r.getContent());
+    }
+
     @GetMapping("/{id}/download")
     public ResponseEntity<byte[]> download(@PathVariable Long id) {
         Report r = service.download(id);

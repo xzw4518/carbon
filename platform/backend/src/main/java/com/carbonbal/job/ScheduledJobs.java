@@ -17,8 +17,6 @@ import com.carbonbal.org.Org;
 import com.carbonbal.org.OrgMapper;
 import com.carbonbal.quota.QuotaYear;
 import com.carbonbal.quota.QuotaYearMapper;
-import com.carbonbal.report.Report;
-import com.carbonbal.report.ReportMapper;
 import com.carbonbal.report.ReportService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -51,7 +49,6 @@ public class ScheduledJobs {
     private final DeviceMapper devices;
     private final DeviceReadingMapper readings;
     private final QuotaYearMapper quotas;
-    private final ReportMapper reports;
     private final ReportService reportService;
 
     @Value("${app.jobs.enabled:false}")
@@ -59,7 +56,7 @@ public class ScheduledJobs {
 
     public ScheduledJobs(OrgMapper orgs, AlertRuleMapper rules, AlertRecordMapper records,
                          AccountingPeriodMapper periods, DeviceMapper devices, DeviceReadingMapper readings,
-                         QuotaYearMapper quotas, ReportMapper reports, ReportService reportService) {
+                         QuotaYearMapper quotas, ReportService reportService) {
         this.orgs = orgs;
         this.rules = rules;
         this.records = records;
@@ -67,7 +64,6 @@ public class ScheduledJobs {
         this.devices = devices;
         this.readings = readings;
         this.quotas = quotas;
-        this.reports = reports;
         this.reportService = reportService;
     }
 
@@ -91,7 +87,7 @@ public class ScheduledJobs {
         });
     }
 
-    @Scheduled(cron = "${app.jobs.report-cron:0 40 2 1 * *}")
+    @Scheduled(cron = "${app.jobs.report-cron:0 40 2 * * *}")
     public void monthlyReports() {
         if (!enabled) return;
         String period = YearMonth.now().minusMonths(1).toString();
@@ -130,7 +126,7 @@ public class ScheduledJobs {
                         .ge(AlertRecord::getOccurredAt, from));
                 if (dup != null && dup > 0) continue;
                 records.insert(record(orgId, r.getId(), r.getName(), r.getLevel(), r.getMetric(),
-                        value, r.getThreshold(), r.getUnit(), "全厂"));
+                        value, r.getThreshold(), r.getUnit(), "全厂", r.getOp() == null ? "大于" : r.getOp()));
                 created++;
             }
             return created;
@@ -160,49 +156,16 @@ public class ScheduledJobs {
                     .ge(AlertRecord::getOccurredAt, from));
             if (dup != null && dup > 0) return 0;
             records.insert(record(orgId, null, "配额履约提醒", "high", "配额使用率",
-                    ratio, new BigDecimal("90"), "%", "全厂"));
+                    ratio, new BigDecimal("90"), "%", "全厂", ">="));
             return 1;
         });
     }
 
     public int monthlyFor(Long orgId, String period) throws Exception {
-        return SystemAuth.runAs(orgId, "system", () -> {
-            int created = 0;
-            AccountingPeriod p = periods.selectOne(Wrappers.<AccountingPeriod>lambdaQuery()
-                    .eq(AccountingPeriod::getOrgId, orgId)
-                    .eq(AccountingPeriod::getPeriod, period).last("LIMIT 1"));
-            if (p != null && p.getCalcVersion() != null && p.getCalcVersion() > 0
-                    && countReports(orgId, "carbon", period) == 0) {
-                reportService.generate("carbon", period, null);
-                created++;
-            }
-            if (countReports(orgId, "energy", period) == 0 && hasReadings(orgId, period)) {
-                reportService.generate("energy", period, null);
-                created++;
-            }
-            return created;
-        });
+        return SystemAuth.runAs(orgId, "system", () -> reportService.generateScheduledMonth(period));
     }
 
     /* ==================== 内部工具 ==================== */
-
-    private int countReports(Long orgId, String type, String period) {
-        Long n = reports.selectCount(Wrappers.<Report>lambdaQuery()
-                .eq(Report::getOrgId, orgId)
-                .eq(Report::getReportType, type)
-                .eq(Report::getPeriodLabel, period)
-                .eq(Report::getDisabled, 0));
-        return n == null ? 0 : n.intValue();
-    }
-
-    private boolean hasReadings(Long orgId, String period) {
-        YearMonth ym = YearMonth.parse(period);
-        Long n = readings.selectCount(Wrappers.<DeviceReading>lambdaQuery()
-                .eq(DeviceReading::getOrgId, orgId)
-                .ge(DeviceReading::getTs, ym.atDay(1).atStartOfDay())
-                .le(DeviceReading::getTs, ym.atEndOfMonth().atTime(23, 59, 59)));
-        return n != null && n > 0;
-    }
 
     private BigDecimal monthTce(Long orgId, LocalDateTime from, LocalDateTime to) {
         Map<Long, Device> devs = new HashMap<>();
@@ -240,7 +203,7 @@ public class ScheduledJobs {
     }
 
     private AlertRecord record(Long orgId, Long ruleId, String title, String level, String metric,
-                               BigDecimal value, BigDecimal threshold, String unit, String deviceCode) {
+                               BigDecimal value, BigDecimal threshold, String unit, String deviceCode, String triggerOp) {
         AlertRecord a = new AlertRecord();
         a.setOrgId(orgId);
         a.setRuleId(ruleId);
@@ -253,6 +216,7 @@ public class ScheduledJobs {
         a.setMetric(metric);
         a.setMetricValue(value);
         a.setThreshold(threshold);
+        a.setTriggerOp(triggerOp);
         a.setUnit(unit);
         a.setDeviceCode(deviceCode);
         a.setOccurredAt(LocalDateTime.now());

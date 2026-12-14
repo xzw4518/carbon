@@ -15,6 +15,7 @@ import com.carbonbal.device.DeviceMapper;
 import com.carbonbal.device.DeviceReading;
 import com.carbonbal.device.DeviceReadingMapper;
 import com.carbonbal.energy.EnergyMgmt;
+import com.carbonbal.energy.EnergyService;
 import com.carbonbal.energy.EnergyMgmtMapper;
 import com.carbonbal.energy.Retrofit;
 import com.carbonbal.energy.RetrofitMapper;
@@ -100,7 +101,7 @@ public class ExportService {
             case "carbon-assets" -> assets(keyword);
             case "credit-assets" -> creditAssets(keyword);
             case "retrofits" -> retrofits(keyword);
-            case "energy-mgmt" -> energyMgmt(keyword);
+            case "energy-mgmt" -> energyMgmt(from, to, keyword);
             case "carbon-trades" -> trades(keyword);
             case "footprints" -> footprints(from, to, keyword);
             case "alert-records" -> alertRecords(keyword);
@@ -291,17 +292,22 @@ public class ExportService {
                 "合同", "完成情况", "日期"), rows);
     }
 
-    private CsvFile energyMgmt(String keyword) {
+    private CsvFile energyMgmt(String from, String to, String keyword) {
+        LocalDate start = date(from);
+        LocalDate end = date(to);
         List<EnergyMgmt> list = energyMgmt.selectList(Wrappers.<EnergyMgmt>lambdaQuery()
                 .eq(EnergyMgmt::getOrgId, CurrentUser.orgId())
                 .eq(EnergyMgmt::getDisabled, 0)
-                .like(keyword != null && !keyword.isBlank(), EnergyMgmt::getOrgName, keyword)
+                .ge(start != null, EnergyMgmt::getAtDate, start)
+                .le(end != null, EnergyMgmt::getAtDate, end)
+                .and(keyword != null && !keyword.isBlank(), q -> q.like(EnergyMgmt::getOrgName, keyword)
+                        .or().like(EnergyMgmt::getDuty, keyword))
                 .orderByDesc(EnergyMgmt::getAtDate));
         List<List<Object>> rows = list.stream().map(m -> row(m.getAtDate(), m.getOrgName(), m.getDuty(),
-                m.getTeam(), m.getPost(), m.getCharge(), m.getFiller(), m.getContact(), m.getSystemName(),
+                m.getTeam(), m.getPost(), m.getCharge(), m.getFiller(), EnergyService.visibleContact(m.getContact()), m.getSystemName(),
                 m.getReport(), m.getFiling(), m.getInstName(), m.getStat(), m.getPromo(),
                 m.getTraining(), m.getSubsidy())).toList();
-        return csv("能源管理", List.of("填报日期", "机构名称", "负责人", "团队", "岗位", "分管领导",
+        return csv("能源管理", List.of("填报日期", "机构名称", "负责人", "团队", "岗位", "填报负责人",
                 "填报人", "联系方式", "体系名称", "报告", "备案", "制度", "统计", "宣传", "培训", "补贴"), rows);
     }
 

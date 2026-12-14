@@ -5,7 +5,7 @@ window.MENU = [
     { name: '企业信息', path: '/enterprise/info', icon: 'contact', page: 'enterprise.info' },
     { name: '集团汇总', path: '/group/overview', icon: 'tree', page: 'group.overview' }] },
   { type: 'group', name: '预算管理', icon: 'wallet', children: [
-    { name: '用能与碳排放预算管理', path: '/carbon-emission/quota/list', icon: 'ledger', page: 'quota.list' }] },
+    { name: '用能与碳排放预算管理', aliases: ['配额', '预算', '碳排放配额'], path: '/carbon-emission/quota/list', icon: 'ledger', page: 'quota.list' }] },
   { type: 'group', name: '产值管理', icon: 'package', children: [
     { name: '产品列表', path: '/carbon-product/product/list', icon: 'list', page: 'product.list' },
     { name: '产品产值', path: '/carbon-output/production-value/list', icon: 'trend', page: 'production.value' },

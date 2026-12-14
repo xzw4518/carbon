@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0A2A22">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230F7A5A'/%3E%3Cpath d='M8 24c0-9 6-15 17-16 0 11-6 17-13 17' fill='none' stroke='white' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E">
 <title>能碳管理平台</title>
-<link rel="stylesheet" href="assets/app.css?v=1.0.2-nav-subicons">
+<link rel="stylesheet" href="assets/app.css?v=clickpreview1214">
 <style>
   .platform:not(.authed) .app{visibility:hidden}
   .auth-mask{position:fixed;inset:0;z-index:200;display:grid;place-items:center;
@@ -54,33 +54,36 @@
     .auth-card .auth-field label{font-size:13.5px}
   }
 </style>
+<link rel="stylesheet" href="assets/attachment-picker.css?v=paper1">
+<link rel="stylesheet" href="assets/csv-import.css?v=1">
+<script src="assets/csv-import.js?v=1"></script>
 </head>
 <body>
 
 <div class="auth-mask hide" id="auth-mask">
   <div class="auth-card">
     <div class="auth-brand">能碳管理平台</div>
-    <div class="auth-sub">企业账号登录</div>
+    <div class="auth-sub">使用分配的账号登录</div>
     <div class="auth-tabs" id="auth-tabs">
       <button data-auth-tab="pwd" class="on">密码登录</button>
-      <button data-auth-tab="sms">验证码登录</button>
+      <button data-auth-tab="sms">短信登录</button>
     </div>
-    <div class="auth-field"><label>手机号</label>
+    <div class="auth-field"><label for="auth-phone">手机号</label>
       <input id="auth-phone" maxlength="11" inputmode="numeric" autocomplete="tel" placeholder="请输入手机号"></div>
-    <div class="auth-field" id="auth-pwd-field"><label>密码</label>
+    <div class="auth-field" id="auth-pwd-field"><label for="auth-pwd">密码</label>
       <input id="auth-pwd" type="password" autocomplete="current-password" placeholder="请输入密码"></div>
-    <div class="auth-field hide" id="auth-sms-field"><label>短信验证码</label>
+    <div class="auth-field hide" id="auth-sms-field"><label for="auth-code">短信验证码</label>
       <div class="auth-inline">
         <input id="auth-code" maxlength="6" inputmode="numeric" placeholder="6 位数字">
         <button class="auth-send" id="auth-send" type="button">获取验证码</button>
       </div></div>
-    <div class="auth-field hide" id="auth-cap-field"><label>图形验证码</label>
+    <div class="auth-field hide" id="auth-cap-field"><div class="between"><label for="auth-cap">图形验证码</label><button type="button" class="btn btn-sm btn-ghost" id="auth-refresh">换一张</button></div>
       <div class="auth-inline">
         <input id="auth-cap" maxlength="4" placeholder="右侧字符">
         <img id="auth-cap-img" alt="图形验证码" title="点击刷新">
       </div></div>
     <button class="auth-btn" id="auth-login">登录</button>
-    <div class="auth-err" id="auth-err"></div>
+    <div class="auth-err" id="auth-err" role="alert"></div>
   </div>
   <div class="tenant-card hide" id="tenant-card">
     <div class="auth-brand" style="font-size:18px">选择企业</div>
@@ -157,10 +160,11 @@ window.DB = {
   retrofits: [], energyMgmt: []
 };
 </script>
-<script src="assets/api-client.js?v=1.0.2"></script>
-<script src="assets/menu.js?v=1.0.2-nav-subicons"></script>
-<script src="assets/framework.js?v=1.0.2-nav-subicons"></script>
-<script src="assets/topbar.js?v=1.0.2"></script>
+<script src="assets/api-client.js?v=1.0.3-regression"></script>
+<script src="assets/menu.js?v=1.0.3-regression"></script>
+<script src="assets/attachments.js?v=paper2"></script>
+<script src="assets/framework.js?v=paper1"></script>
+<script src="assets/topbar.js?v=1.0.3"></script>
 <script>
 function initApp() {
 (function () {
@@ -215,31 +219,57 @@ function initApp() {
   $('#btn-bell').onclick = () => {
     const rows = (DB.alertRecords || []).slice(0, 6);
     const item = (a, last) => `<div class="between" style="padding:8px 0${last ? '' : ';border-bottom:1px dashed var(--line)'}">
-      <div><div style="font-weight:600">${UI.esc(a.title || '预警')}</div><div class="small muted">${UI.esc(a.at || '')}${a.status === 'open' ? ' · 待处理' : ''}</div></div>
-      <button class="btn btn-sm" data-jump="/common-warning/record/list">查看</button></div>`;
+      <div><div style="font-weight:600">${UI.esc(a.title || '预警')}</div><div class="small muted">${UI.esc(a.at || '')} · ${UI.esc(a.device || '企业')} · ${UI.esc(({high:'重要',mid:'一般',low:'次要'})[a.level] || a.level || '等级未登记')} · ${({open:'待处理',handled:'已处理',ignored:'已忽略'})[a.status] || '状态待核对'}</div></div>
+      <button class="btn btn-sm" data-jump="/common-warning/record/list?recordId=${Number(a.dbId)}">查看</button></div>`;
     modal({
       title: '预警通知', width: 460,
       body: rows.length ? `<div class="stack">${rows.map((a, i) => item(a, i === rows.length - 1)).join('')}</div>`
         : `<div class="tb-empty" style="padding:28px 12px">${UI.icon('bell')}<div>暂无预警记录</div></div>`,
-      foot: `<button class="btn" data-close>关闭</button>`
+      foot: `<button class="btn" data-close>关闭</button><button class="btn btn-primary" data-jump="/common-warning/record/list">查看全部</button>`,
+      onMount(wrap, close) {
+        wrap.querySelectorAll('[data-jump]').forEach(b => b.onclick = () => { close(); go(b.dataset.jump); });
+      }
     });
-    setTimeout(() => {
-      $$('.overlay [data-jump]').forEach(b => b.onclick = () => {
-        document.querySelectorAll('.overlay').forEach(o => o.remove());
-        document.body.style.overflow = '';
-        go(b.dataset.jump);
-      });
-    }, 30);
   };
 
-  const index = (platformMode ? visibleMenu : MENU).flatMap(g => g.type === 'page' ? [g] : g.children);
-  $('#global-search').onkeydown = (e) => {
-    if (e.key !== 'Enter') return;
-    const v = e.target.value.trim();
-    if (!v) return;
-    const hit = index.find(p => p.name.includes(v));
-    if (!hit) { toast('warn', '未找到匹配页面', '试试：配额 / 报告 / 设备 / 预警'); return; }
-    go(hit.path); toast('ok', '已跳转', hit.name);
+  const index = visibleMenu.flatMap(g => g.type === 'page' ? [g] :
+    g.children.filter(c => canSee(c.page)).map(c => ({...c, group:g.name})));
+  const purposes = {'quota.list':'登记年度额度','asset.list':'管理配额资产','analysis.quota':'测算履约缺口'};
+  const search = $('#global-search');
+  const choices = document.createElement('div');
+  choices.className = 'search-options'; choices.hidden = true;
+  search.parentElement.append(choices);
+  let matches = [], pos = -1;
+  const dismiss = () => { choices.hidden = true; pos = -1; };
+  const choose = p => { dismiss(); search.value = ''; go(p.path); };
+  function suggest() {
+    const q = search.value.trim().toLowerCase();
+    dismiss();
+    matches = q ? index.filter(p => [p.name, ...(p.aliases || []), purposes[p.page]].some(v => v?.toLowerCase().includes(q))) : [];
+    if (!matches.length) return;
+    choices.innerHTML = matches.map(p => `<button type="button">${esc(purposes[p.page] || p.name)}
+      <span class="small muted">${esc([p.group,p.name].filter(Boolean).join(' / '))}</span></button>`).join('');
+    choices.hidden = false;
+    [...choices.children].forEach((b,i) => b.onclick = () => choose(matches[i]));
+  }
+  search.oninput = suggest;
+  search.onfocus = suggest;
+  search.parentElement.onfocusout = e => { if (!search.parentElement.contains(e.relatedTarget)) dismiss(); };
+  search.parentElement.onkeydown = e => {
+    if (e.isComposing) return;
+    if (e.key === 'Escape') { dismiss(); return; }
+    if (e.target !== search) return;
+    if (['ArrowDown','ArrowUp'].includes(e.key) && matches.length) {
+      e.preventDefault(); choices.hidden = false;
+      pos = (pos < 0 ? (e.key === 'ArrowDown' ? 0 : matches.length - 1) : (pos + (e.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length);
+      [...choices.children].forEach((b,i) => b.classList.toggle('on',i===pos));
+      choices.children[pos].scrollIntoView({block:'nearest'});
+    }
+    if (e.key !== 'Enter' || !search.value.trim()) return;
+    const exact = matches.find(p => p.name === search.value.trim());
+    if (!matches.length) toast('warn','未找到匹配页面','请尝试其他页面名称');
+    else if (pos >= 0 || exact || matches.length === 1) choose(matches[pos] || exact || matches[0]);
+    else choices.hidden = false;
   };
 
   if (!location.hash) location.hash = '#/home';
@@ -265,14 +295,20 @@ function initApp() {
   });
   (async function boot() {
     if (window.CarbonAPI) await CarbonAPI.authenticate();
-    await load('assets/pages-core.js?v=1.0.2-boundary');
-    await load('assets/pages-energy-boundary.js?v=1.0.2-boundary');
-    await load('assets/pages-generic.js?v=1.0.2-boundary');
-    await load('assets/pages-energy-balance.js?v=1.0.2-check-filter');
-    await load('assets/pages-system.js?v=1.0.2');
-    await load('assets/pages-platform.js?v=1.0.2');
-    await load('assets/pages-group.js?v=1.0.2');
-    await load('assets/account.js?v=1.0.2');
+    await load('assets/pages-energy-intensity.js?v=eitabs-1214');
+    await load('assets/pages-budget-decomposition.js?v=1.0.3-budget-decomposition');
+    await load('assets/pages-energy-operations.js?v=1.0.3-budget-decomposition');
+    await load('assets/pages-scoped-efficiency.js?v=1.0.3-strategy');
+    await load('assets/pages-green-footprint.js?v=csv1214');
+    await load('assets/pages-core.js?v=csv1214');
+    await load('assets/pages-energy-boundary.js?v=csv1214');
+    await load('assets/pages-supplier-activities.js?v=csv1214');
+    await load('assets/pages-generic.js?v=csv1214');
+    await load('assets/pages-energy-balance.js?v=1.0.3-benchmark');
+    await load('assets/pages-system.js?v=csv1214');
+    await load('assets/pages-platform.js?v=1.0.3');
+    await load('assets/pages-group.js?v=1.0.3');
+    await load('assets/account.js?v=1.0.3');
     // 全部页面模块注册完成：framework.render() 据此把"未声明的 hash"判定为 404（BUG-003），
     // 在此之前不判定，避免加载竞态把合法路由误判成 404。
     window.__pagesReady = true;

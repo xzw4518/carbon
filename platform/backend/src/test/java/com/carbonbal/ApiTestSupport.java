@@ -156,6 +156,10 @@ public abstract class ApiTestSupport {
      * 建一个只能进入指定页面的普通用户并返回令牌，用于页面级越权用例。
      */
     protected String limitedUser(java.util.List<String> pages) throws Exception {
+        return limitedUser(pages, false);
+    }
+
+    protected String limitedUser(java.util.List<String> pages, boolean completeFirstLogin) throws Exception {
         String admin = login("admin", "Admin@2026!Pass");
         String suffix = String.valueOf(System.nanoTime() % 1_000_000L);
         Resp role = call(post("/api/roles"), admin,
@@ -168,7 +172,13 @@ public abstract class ApiTestSupport {
                 "userType", "user", "roleId", roleId));
         if (created.http() != 200) throw new IllegalStateException("create user failed: " + created.json());
         String temp = created.body().path("tempPassword").asText();
-        return login(phone, temp);
+        String token = login(phone, temp);
+        if (!completeFirstLogin) return token;
+        String password = "Tst@" + java.util.UUID.randomUUID().toString().substring(0, 12) + "9";
+        Resp changed = call(post("/api/auth/password/change"), token,
+                java.util.Map.of("oldPassword", temp, "newPassword", password));
+        if (changed.http() != 200) throw new IllegalStateException("first login failed: " + changed.code());
+        return login(phone, password);
     }
 
     protected Resp call(MockHttpServletRequestBuilder req, String token, Object body) throws Exception {

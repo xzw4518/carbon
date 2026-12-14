@@ -59,11 +59,12 @@
         <td>${esc(r.lastLoginAt || '从未登录')}</td>
         <td class="actions">${editable ? `
           <button class="btn btn-sm btn-ghost" data-act="edit" data-id="${r.membershipId}">编辑</button>
+          <button class="btn btn-sm" data-act="logs" data-id="${r.membershipId}">日志</button>
+          <details class="detail-disclosure"><summary>账号操作</summary><div class="toolbar">
           <button class="btn btn-sm" data-act="reset" data-id="${r.membershipId}">重置密码</button>
           <button class="btn btn-sm" data-act="${r.status === 'disabled' ? 'enable' : 'disable'}" data-id="${r.membershipId}">${r.status === 'disabled' ? '启用' : '停用'}</button>
-          <button class="btn btn-sm" data-act="logs" data-id="${r.membershipId}">日志</button>
           <button class="btn btn-sm" data-act="handover" data-id="${r.membershipId}">交接</button>
-          <button class="btn btn-sm" data-act="remove" data-id="${r.membershipId}">移出</button>` : '<span class="small muted">只读</span>'}
+          <button class="btn btn-sm" data-act="remove" data-id="${r.membershipId}">移出</button></div></details>` : '<span class="small muted">只读</span>'}
         </td></tr>`).join('')}</tbody></table></div>`;
   }
 
@@ -102,12 +103,33 @@
           <div class="field"><label>职位</label><input class="input" name="title" placeholder="选填"></div>
         </div>
         <div class="small muted" style="margin-top:10px">系统会生成一次性临时密码，成员首次登录后必须修改。</div>
+        <div id="member-scope" class="small muted" aria-live="polite"></div>
       </form>`,
       foot: `<button class="btn" data-close>取消</button><button class="btn btn-primary" id="u-save">创建</button>`,
       onMount(wrap, close) {
         const typeSel = wrap.querySelector('#u-form-type');
         const roleBox = wrap.querySelector('#u-form-role-box');
-        typeSel.onchange = () => { roleBox.style.display = typeSel.value === 'tenant_admin' ? 'none' : ''; };
+        const roleSel = roleBox.querySelector('select');
+        const scope = wrap.querySelector('#member-scope');
+        let revision = 0;
+        const updateScope = async () => {
+          const request = ++revision;
+          const admin = typeSel.value === 'tenant_admin';
+          roleBox.style.display = admin ? 'none' : '';
+          scope.textContent = admin ? '租户管理员可管理本企业账号与业务。集团数据按组织授权范围查看。' : '正在读取可见页面…';
+          if (admin) return;
+          if (!roleSel.value) { scope.textContent = '请先选择角色。'; return; }
+          try {
+            const role = await CarbonAPI.request('GET', '/roles/' + roleSel.value);
+            if (request !== revision) return;
+            scope.textContent = '角色可见页面 ' + role.pages.length + ' 项。' +
+              role.pages.map(code => pageNames.get(code) || code).join('、') + '。操作仍受岗位和审批权限限制。';
+          } catch (e) {
+            if (request === revision) scope.textContent = '可见范围读取失败，请在角色管理核对。';
+          }
+        };
+        typeSel.onchange = roleSel.onchange = updateScope;
+        updateScope();
         wrap.querySelector('#u-save').onclick = async (e) => {
           const d = Object.fromEntries(new FormData(wrap.querySelector('#u-form')));
           if (!/^1\d{10}$/.test(d.phone || '')) { toast('err', '手机号格式不正确'); return; }
@@ -216,33 +238,19 @@
     modal({
       title: '导入成员数据', width: 540,
       body: `<div class="stack">
-        <button class="btn" id="iu-tpl" style="justify-content:center">${icon('download', 16)} 下载模板</button>
-        <div class="small muted">CSV 文件（UTF-8）</div>
-        <label class="btn" style="justify-content:center;height:auto;padding:10px 12px;cursor:pointer">
-          ${icon('upload', 16)} <span id="iu-name">上传 CSV 文件</span>
-          <input type="file" id="iu-file" accept=".csv" style="display:none"></label>
+        <button class="btn" id="iu-tpl" style="justify-content:center">${icon('download', 16)} 下载 CSV 模板</button>
+        ${UI.filePicker('iu-file', 'file', 'CSV 文件（UTF-8）', { accept: '.csv', required: false })}
         <div class="small muted">列顺序：手机号,姓名,用户类型,角色,工号,职位</div>
         <div class="hr" style="margin:8px 0"></div>
         <div class="small" style="font-weight:600">导入说明：</div>
         <ol class="small muted" style="padding-left:18px;margin:4px 0">
           <li>请先下载标准模板，按照模板格式填写数据</li>
           <li>用户类型填「普通用户」或「租户管理员」，留空按普通用户；角色只能填「角色管理」中已配置的角色，可留空</li>
-          <li>只能上传一个 CSV 文件；删除已上传文件可重新上传</li></ol>
-        <div class="row small hide" id="iu-del-wrap" style="gap:8px"><span class="muted" id="iu-file-name"></span>
-          <button class="btn btn-sm btn-ghost" id="iu-del">删除文件</button></div>
+          <li>只能上传一个 CSV 文件；可更换或移除已选文件</li></ol>
         <div id="iu-result"></div></div>`,
       foot: `<button class="btn" data-close>取消</button><button class="btn btn-primary" id="iu-run">开始导入</button>`,
       onMount(wrap, close) {
-        const f = wrap.querySelector('#iu-file'), name = wrap.querySelector('#iu-name');
-        const wrapDel = wrap.querySelector('#iu-del-wrap'), fileName = wrap.querySelector('#iu-file-name');
-        f.onchange = () => {
-          name.textContent = f.files[0] ? '已选择文件' : '上传 CSV 文件';
-          wrapDel.classList.toggle('hide', !f.files[0]);
-          fileName.textContent = f.files[0] ? f.files[0].name : '';
-        };
-        wrap.querySelector('#iu-del').onclick = () => {
-          f.value = ''; name.textContent = '上传 CSV 文件'; wrapDel.classList.add('hide');
-        };
+        const { field: f, message, clear } = UI.bindFilePicker(wrap, wrap.querySelector('#iu-run'));
         wrap.querySelector('#iu-tpl').onclick = async (e) => {
           const done = busy(e.currentTarget, '生成中');
           let ok = false;
@@ -258,13 +266,15 @@
             const fd = new FormData(); fd.append('file', f.files[0]);
             const r = await CarbonAPI.request('POST', '/users/import', fd);
             done();
-            const errs = (r.errors || []).map(x => `<div class="small">第 ${x.line} 行 ${esc(x.phone || '')}：${esc(x.message)}</div>`).join('');
-            wrap.querySelector('#iu-result').innerHTML =
-              `<div class="small" style="margin-top:8px">成功 ${r.success} 条，失败 ${r.failed} 条</div>${errs}
-               ${r.tempPassword ? copyBox('本批临时密码', r.tempPassword) : ''}`;
+            const result = wrap.querySelector('#iu-result');
+            result.textContent = '';
+            if (r.failed) CsvImport.result(result, r);
+            else result.textContent = '已成功导入 ' + r.success + ' 条';
+            if (r.tempPassword) result.insertAdjacentHTML('beforeend', copyBox('本批临时密码', r.tempPassword));
             bindCopy(wrap);
+            clear();
             await load(); UI.render();
-          } catch (err) { done(); toast('err', err.message); }
+          } catch (err) { done(); message(err.message || '导入失败，请核对模板后重试。', true); }
         };
       }
     });
@@ -284,14 +294,14 @@
             <button class="btn btn-primary" id="u-new">${icon('plus', 15)} 新增成员</button>` : ''}
           </div></div>
         <section class="card" style="margin-bottom:13px"><div class="card-body"><div class="filters">
-          <div class="field"><label>关键词</label><input class="input" id="u-kw" value="${esc(st.kw)}" placeholder="手机号或姓名"></div>
-          <div class="field"><label>用户类型</label><select class="select" id="u-type">
+          <div class="field"><label for="u-kw">关键词</label><input class="input" id="u-kw" value="${esc(st.kw)}" placeholder="手机号或姓名"></div>
+          <div class="field"><label for="u-type">用户类型</label><select class="select" id="u-type">
             <option value="">全部</option>
             <option value="tenant_admin" ${st.userType === 'tenant_admin' ? 'selected' : ''}>租户管理员</option>
             <option value="user" ${st.userType === 'user' ? 'selected' : ''}>普通用户</option></select></div>
-          <div class="field"><label>角色</label><select class="select" id="u-role">
+          <div class="field"><label for="u-role">角色</label><select class="select" id="u-role">
             <option value="">全部</option>${roleOptions(st.roleId)}</select></div>
-          <div class="field"><label>状态</label><select class="select" id="u-status">
+          <div class="field"><label for="u-status">状态</label><select class="select" id="u-status">
             <option value="">全部</option>${STATUS.map(([v, t]) => `<option value="${v}" ${st.status === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
           <div class="field"><label>&nbsp;</label><div class="toolbar">
             <button class="btn btn-primary" id="u-query">查询</button>
@@ -332,6 +342,7 @@
         const r = st.rows.find(x => String(x.membershipId) === b.dataset.id);
         if (!r) return;
         const act = b.dataset.act;
+        const identity = esc([DB.org.name, r.displayName, String(r.phone || '').replace(/^(\d{3})\d{4}/, '$1****')].filter(Boolean).join(' · '));
         if (act === 'edit') { editForm(r); return; }
         if (act === 'logs') { logsModal(r); return; }
         if (act === 'handover') {
@@ -360,7 +371,7 @@
           return;
         }
         if (act === 'reset') {
-          const ok = await confirm({ title: '重置密码', content: `将为「${r.displayName || r.phone}」生成新的临时密码，旧密码立即失效。`, okText: '重置' });
+          const ok = await confirm({ title: '重置密码', content: `将为「${identity}」生成新的临时密码，旧密码立即失效。`, okText: '重置' });
           if (!ok) return;
           try {
             const res = await CarbonAPI.request('POST', '/users/' + r.membershipId + '/reset-password');
@@ -379,7 +390,7 @@
           const disable = act === 'disable';
           const ok = await confirm({
             title: disable ? '停用成员' : '启用成员',
-            content: disable ? `停用后「${r.displayName || r.phone}」将无法登录本企业，历史数据保留。` : `确认恢复「${r.displayName || r.phone}」的访问？`,
+            content: disable ? `停用后「${identity}」将无法登录本企业，历史数据保留。` : `确认恢复「${identity}」的访问？`,
             okText: disable ? '停用' : '启用', danger: disable
           });
           if (!ok) return;
@@ -391,7 +402,7 @@
           return;
         }
         if (act === 'remove') {
-          const ok = await confirm({ title: '移出成员', content: `将「${r.displayName || r.phone}」移出本企业，其创建的数据仍保留，建议先做交接。`, okText: '移出', danger: true });
+          const ok = await confirm({ title: '移出成员', content: `将「${identity}」移出本企业，其创建的数据仍保留，建议先做交接。`, okText: '移出', danger: true });
           if (!ok) return;
           try {
             await CarbonAPI.request('DELETE', '/users/' + r.membershipId);
@@ -440,6 +451,7 @@
     }
   }
 
+  const pageNames = new Map(MENU.flatMap(g => g.children || [g]).map(p => [p.page, p.name]));
   function pageGroups(selected) {
     const sel = selected || [];
     return (rl.catalog.groups || []).map(g => {
@@ -449,7 +461,7 @@
           <b>${esc(g.name)}</b><span>${g.pages.length} 个页面</span></label>
         <div class="page-items">
           ${g.pages.map(pg => `<label class="page-item"><input type="checkbox" data-page="${pg.code}"
-            ${sel.indexOf(pg.code) >= 0 ? 'checked' : ''}> ${esc(pg.name)}</label>`).join('')}
+            ${sel.indexOf(pg.code) >= 0 ? 'checked' : ''}> ${esc(pageNames.get(pg.code) || pg.name)}</label>`).join('')}
         </div></div>`;
     }).join('');
   }
@@ -466,16 +478,21 @@
             <input class="input" id="role-desc" value="${esc(editing ? (role.remark || '') : '')}" placeholder="这个角色解决什么问题"></div>
         </div>
         <div class="between" style="margin-bottom:8px">
-          <div class="small muted">勾选这个角色可以进入的功能页面；系统管理不在此列</div>
+          <div class="small muted">这里只配置页面访问权。集团汇总涉及跨企业数据，需单独确认授权。</div>
           <div class="small"><b id="page-count">${selected.length}</b> / ${rl.catalog.total}</div>
         </div>
-        <div class="page-tree" id="page-tree">${pageGroups(selected)}</div>`,
+        <p class="small muted" id="role-impact" aria-live="polite"></p><div class="page-tree" id="page-tree">${pageGroups(selected)}</div>`,
       foot: '<button class="btn" data-close>取消</button><button class="btn btn-primary" id="role-save">保存角色</button>',
       onMount(wrap, close) {
         const countEl = wrap.querySelector('#page-count');
         const refresh = () => {
           const n = wrap.querySelectorAll('input[data-page]:checked').length;
           countEl.textContent = n;
+          const codes = [...wrap.querySelectorAll('input[data-page]:checked')].map(el => el.dataset.page);
+          const names = arr => arr.map(code => pageNames.get(code) || code).join('、') || '无';
+          const members = rl.rows.find(r => r.roleId === role?.roleId)?.users || 0;
+          wrap.querySelector('#role-impact').textContent = '影响 ' + members + ' 人。新增 ' +
+            names(codes.filter(code => !selected.includes(code))) + '。移除 ' + names(selected.filter(code => !codes.includes(code)));
           wrap.querySelectorAll('.page-group').forEach(box => {
             const boxes = [...box.querySelectorAll('input[data-page]')];
             const g = box.querySelector('input[data-group]');
@@ -491,6 +508,7 @@
         });
         wrap.querySelectorAll('input[data-page]').forEach(pg => pg.onchange = refresh);
 
+        refresh();
         wrap.querySelector('#role-save').onclick = async (e) => {
           const name = wrap.querySelector('#role-name').value.trim();
           const remark = wrap.querySelector('#role-desc').value.trim();
@@ -546,7 +564,7 @@
             <th style="width:180px">操作</th></tr></thead>
           <tbody>${rows.length ? rows.map(r => `<tr>
             <td><b>${esc(r.name)}</b>${r.defaultRole ? '<span class="tag tag-info inline-tag">默认</span>' : ''}
-              ${r.remark ? `<div class="small muted">${esc(r.remark)}</div>` : ''}</td>
+              ${r.defaultRole && r.remark?.startsWith('默认角色：可进入全部业务页面') ? '<div class="small muted">按实际勾选范围授权，集团汇总需单独核对</div>' : r.remark ? `<div class="small muted">${esc(r.remark)}</div>` : ''}</td>
             <td class="num">${r.users}</td>
             <td class="num">${r.pages} 个</td>
             <td class="small muted">${esc(r.updatedAt || '—')}</td>
@@ -596,7 +614,9 @@
         active: ['正常', 'tag-ok'], pending: ['未生效', 'tag-info'],
         suspended: ['已停用', 'tag-warn'], expired: ['已到期', 'tag-muted']
       };
-      const st = statusMap[d.status] || [d.status, 'tag-muted'];
+      const st = d.status === 'active' && d.remainDays != null && d.remainDays >= 0 && d.remainDays <= 30
+        ? ['临期（30 天内）', 'tag-warn'] : statusMap[d.status] || [esc(d.status || '待核实'), 'tag-muted'];
+      const seats = '已用 ' + (d.seatUsed ?? '—') + ' 席，' + (d.seatLimit == null ? '总席位不限' : '共 ' + d.seatLimit + ' 席');
       const remain = d.remainDays == null ? '长期' : (d.remainDays < 0 ? '已过期 ' + (-d.remainDays) + ' 天' : d.remainDays + ' 天');
       return `<div class="page">
         <div class="page-head"><div><h1 class="page-title">租户信息</h1>
@@ -606,9 +626,9 @@
           <div class="kpi"><div class="kpi-label">授权状态</div>
             <div class="kpi-value" style="font-size:20px"><span class="tag ${st[1]} dot">${st[0]}</span></div></div>
           <div class="kpi"><div class="kpi-label">剩余天数</div>
-            <div class="kpi-value" style="${d.remainDays != null && d.remainDays <= 30 ? 'color:#B45309' : ''}">${d.remainDays == null ? '—' : d.remainDays}<small>天</small></div></div>
+            <div class="kpi-value" style="${d.remainDays != null && d.remainDays <= 30 ? 'color:#B45309' : ''}">${esc(remain)}</div></div>
           <div class="kpi"><div class="kpi-label">席位</div>
-            <div class="kpi-value">${d.seatUsed || 0}<small>/ ${d.seatLimit == null ? '不限' : d.seatLimit}</small></div></div>
+            <div class="kpi-value"><small>${esc(seats)}</small></div></div>
           <div class="kpi"><div class="kpi-label">套餐</div>
             <div class="kpi-value" style="font-size:18px">${esc(({ basic: '基础版', standard: '标准版', enterprise: '企业版' })[d.plan] || d.plan || '—')}</div></div>
         </div>
@@ -619,7 +639,7 @@
             <div class="grid grid-3" style="gap:12px 22px">
               ${[['企业名称', d.name], ['企业编码', d.code || '—'], ['授权开始', d.licenseStartAt || '—'],
                  ['授权到期', d.licenseEndAt || '长期'], ['剩余天数', remain],
-                 ['席位使用', (d.seatUsed || 0) + ' / ' + (d.seatLimit == null ? '不限' : d.seatLimit)]]
+                 ['席位使用', seats]]
                 .map(([k, v]) => `<div class="between" style="padding:8px 0;border-bottom:1px dashed var(--line)">
                   <span class="muted small">${k}</span><b>${esc(String(v))}</b></div>`).join('')}
             </div>
@@ -652,11 +672,18 @@
       if (!au.facets) au.facets = await CarbonAPI.request('GET', '/audit-logs/facets').catch(() => null);
       const r = await CarbonAPI.request('GET', '/audit-logs?' + qs.toString());
       if (seq !== au.seq) return;
+      au.error = '';
       au.rows = r.rows || [];
       au.total = r.total || 0;
       au.loaded = true;
       if (au.page > 1 && !au.rows.length && au.total > 0) { au.page -= 1; return loadAudit(); }
-    } catch (e) { toast('err', e.message); }
+    } catch (e) {
+      if (seq !== au.seq) return;
+      au.loaded = false;
+      au.error = e.message || '请求失败';
+      au.rows = [];
+      au.total = 0;
+    }
   }
 
   const entityName = (code) => {
@@ -697,16 +724,16 @@
         <section class="card" style="margin-bottom:13px"><div class="card-body"><div class="filters">
           <div class="field" style="min-width:236px" data-audrange><label>操作日期</label>
             ${UI.rangePicker({ mode: 'date', from: au.from, to: au.to, ph: '开始日期 ~ 结束日期' })}</div>
-          <div class="field"><label>模块</label><select class="select" id="au-entity">
+          <div class="field"><label for="au-entity">模块</label><select class="select" id="au-entity">
             <option value="">全部模块</option>
             ${ents.map(e => `<option value="${esc(e.value)}" ${e.value === au.entity ? 'selected' : ''}>${esc(e.label)}（${e.count}）</option>`).join('')}
           </select></div>
-          <div class="field"><label>动作</label><select class="select" id="au-action">
+          <div class="field"><label for="au-action">动作</label><select class="select" id="au-action">
             <option value="">全部动作</option>
             ${acts.map(a => `<option value="${esc(a.value)}" ${a.value === au.action ? 'selected' : ''}>${esc(a.label)}（${a.count}）</option>`).join('')}
           </select></div>
-          <div class="field"><label>操作人</label><input class="input" id="au-actor" placeholder="手机号 / 账号" value="${esc(au.actor)}"></div>
-          <div class="field"><label>关键词</label><input class="input" id="au-kw" placeholder="对象 ID / 动作" value="${esc(au.kw)}"></div>
+          <div class="field"><label for="au-actor">操作人</label><input class="input" id="au-actor" placeholder="手机号 / 账号" value="${esc(au.actor)}"></div>
+          <div class="field"><label for="au-kw">关键词</label><input class="input" id="au-kw" placeholder="对象 ID / 动作" value="${esc(au.kw)}"></div>
           <div class="field"><label>&nbsp;</label><div class="toolbar">
             <button class="btn btn-primary" id="au-search">查询</button>
             <button class="btn" id="au-reset">重置</button></div></div>
@@ -714,7 +741,7 @@
 
         <section class="card">
           <div class="card-head"><h2 class="card-title">操作记录</h2>
-            <span class="card-sub">${au.loaded ? '共 ' + au.total + ' 条' : '加载中…'}</span></div>
+            <span class="card-sub">${au.error ? '加载失败' : au.loaded ? '共 ' + au.total + ' 条' : '加载中…'}</span></div>
           <div class="table-wrap"><table class="tb"><thead><tr>
             <th style="width:150px">时间</th><th>操作人</th><th>模块</th><th>动作</th>
             <th>对象</th><th>变更摘要</th><th style="width:60px"></th></tr></thead>
@@ -727,13 +754,15 @@
               <td class="small muted">${esc(auditSummary(r.beforeJson, r.afterJson, r.action))}</td>
               <td><button class="btn btn-sm btn-ghost" data-au-open="${r.id}">详情</button></td>
             </tr>`).join('')
-            : `<tr><td colspan="7"><div class="tb-empty">${icon('file')}<div>${au.loaded ? '没有符合条件的操作记录' : '加载中…'}</div></div></td></tr>`}
+            : `<tr><td colspan="7"><div class="tb-empty">${icon('file')}<div>${au.error ? `<span role="alert">加载失败 · ${esc(au.error)}</span> <button class="btn btn-sm" id="au-retry">重试</button>` : !au.loaded ? '加载中…' : (au.entity || au.action || au.actor || au.kw || au.from || au.to) ? '没有符合条件的操作记录，请调整筛选条件' : '暂无写入记录'}</div></div></td></tr>`}
           </tbody></table></div>
           ${UI.pager(au.total, au.page, au.size)}
         </section></div>`;
     },
     mount(root) {
-      if (!au.loaded) loadAudit().then(() => UI.render());
+      if (!au.loaded && !au.error) loadAudit().then(() => UI.render());
+      const retry = root.querySelector('#au-retry');
+      if (retry) retry.onclick = async () => { retry.disabled = true; await loadAudit(); UI.render(); };
       UI.bindRangePickers(root);
       const readRange = () => {
         const box = root.querySelector('[data-audrange] [data-rp]');
@@ -770,10 +799,11 @@
               <span class="muted small">对象</span><b class="mono">${esc((r.entity || '') + ' #' + (r.entityId || ''))}</b></div>
           </div>
           <div class="small muted" style="margin-bottom:8px">${esc(auditAt(r.loggedAt))}</div>
+          <details class="detail-disclosure"><summary>查看变更前后内容</summary>
           ${[['变更前', r.beforeJson], ['变更后', r.afterJson]].map(([t, v]) => `<div style="margin-top:8px">
             <div class="small muted" style="margin-bottom:4px">${t}</div>
             <pre class="mono" style="background:#F7FAF8;border:1px solid var(--line);border-radius:8px;padding:10px;max-height:200px;overflow:auto;font-size:12px;margin:0">${esc(auditPretty(v) || '—')}</pre>
-          </div>`).join('')}`,
+          </div>`).join('')}</details>`,
           foot: '<button class="btn btn-primary" data-close>关闭</button>'
         });
       });

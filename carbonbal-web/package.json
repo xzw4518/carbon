@@ -1,6 +1,6 @@
 {
   "name": "carbonbal-web",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "private": true,
   "description": "能碳管理平台前端（正式前端，随 Spring Boot 发布）",
   "scripts": {

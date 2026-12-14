@@ -1,5 +1,6 @@
 package com.carbonbal.report;
 
+import com.carbonbal.analysis.EnergyIntensityService;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -16,5 +17,7 @@ public class ReportDtos {
                              BigDecimal tce, BigDecimal emission, BigDecimal share) {}
 
     public record EnergySummary(String period, List<EnergyLine> lines, BigDecimal totalTce,
-                                BigDecimal totalEmission, BigDecimal outputValue) {}
+                                BigDecimal totalEmission, EnergyIntensityService.Month intensity) {
+        public BigDecimal outputValue() { return intensity.outputWan(); }
+    }
 }

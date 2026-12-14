@@ -35,15 +35,19 @@ public class ReadingService {
     }
 
     public com.carbonbal.common.PageResult<ReadingDtos.View> page(int page, int size, Long deviceId, String keyword,
-                                                                 String status, LocalDateTime from, LocalDateTime to) {
+                                                                 String status, LocalDateTime from, LocalDateTime to, String fuel) {
         List<Device> devs = devices.selectList(Wrappers.<Device>lambdaQuery().eq(Device::getOrgId, CurrentUser.orgId()));
         Map<Long, Device> devMap = new HashMap<>();
         devs.forEach(d -> devMap.put(d.getId(), d));
         com.baomidou.mybatisplus.extension.plugins.pagination.Page<DeviceReading> p =
                 new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(Math.max(page, 1), Math.min(Math.max(size, 1), 200));
         List<Long> nameIds = null;
-        if (keyword != null && !keyword.isBlank()) {
-            nameIds = devs.stream().filter(d -> d.getName() != null && d.getName().contains(keyword))
+        boolean byName = keyword != null && !keyword.isBlank();
+        boolean byFuel = fuel != null && !fuel.isBlank();
+        if (byName || byFuel) {
+            nameIds = devs.stream()
+                    .filter(d -> !byFuel || fuel.equals(d.getEnergyType()))
+                    .filter(d -> !byName || d.getName() != null && d.getName().contains(keyword))
                     .map(Device::getId).toList();
             if (nameIds.isEmpty()) return new com.carbonbal.common.PageResult<>(0, List.of(), 1, (int) p.getSize());
         }

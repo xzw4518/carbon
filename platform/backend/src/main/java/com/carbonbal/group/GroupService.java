@@ -95,12 +95,21 @@ public class GroupService {
             m.put("parentId", org.getOrDefault("parentId", 0L));
             m.put("status", org.getOrDefault("status", "active"));
 
-            BigDecimal emission = jdbc.query(
-                    "select coalesce(sum(total), 0) from accounting_period where org_id = ? and period like ?",
-                    rs -> rs.next() ? rs.getBigDecimal(1) : BigDecimal.ZERO, orgId, y + "-%");
-            BigDecimal energy = jdbc.query(
-                    "select coalesce(sum(qty * rate), 0) from device_reading where org_id = ? and year(ts) = ?",
-                    rs -> rs.next() ? rs.getBigDecimal(1) : BigDecimal.ZERO, orgId, y);
+            Map<String, Integer> states = new LinkedHashMap<>();
+            BigDecimal emission = jdbc.query("""
+                    select status, count(*) as periods, sum(total) as subtotal
+                    from accounting_period where org_id = ? and period like ? group by status order by status
+                    """, rs -> {
+                BigDecimal sum = null;
+                while (rs.next()) {
+                    states.put(String.valueOf(rs.getString("status")), rs.getInt("periods"));
+                    BigDecimal subtotal = rs.getBigDecimal("subtotal");
+                    if (subtotal != null) sum = sum == null ? subtotal : sum.add(subtotal);
+                }
+                return sum;
+            }, orgId, y + "-%");
+            m.put("accountingStates", states);
+            BigDecimal energy = new GroupEnergy().addToRow(jdbc, orgId, y, m);
             Integer devices = jdbc.queryForObject(
                     "select count(*) from device where org_id = ? and disabled = 0", Integer.class, orgId);
             Integer people = jdbc.queryForObject(
@@ -118,8 +127,9 @@ public class GroupService {
         out.put("year", y);
         out.put("orgs", rows);
         out.put("orgCount", rows.size());
-        out.put("totalEmission", totalEmission);
-        out.put("totalEnergy", totalEnergy);
+        out.put("totalEmission", rows.stream().anyMatch(r -> r.get("emission") != null) ? totalEmission : null);
+        out.put("totalEnergy", rows.stream().anyMatch(r -> r.get("energy") != null) ? totalEnergy : null);
+        out.put("energyUnit", "tce");
         out.put("multiOrg", rows.size() > 1);
         return out;
     }

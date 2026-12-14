@@ -21,24 +21,28 @@
     return p.overTolerance ? ['存在差额', 'tag-danger'] : ['已配平', 'tag-ok'];
   }
 
+  function lossTable(months) {
+    const percent = n => n == null ? '—' : num(n, 2) + '%';
+    return `<div class="table-wrap"><table class="tb" aria-label="月度能效与损失分析">
+      <thead><tr><th scope="col">月份</th><th scope="col">能源输入</th><th scope="col">终端利用</th>
+        <th scope="col">终端利用率</th><th scope="col">已计量损失</th><th scope="col">损失率</th>
+        <th scope="col">待解释差额</th><th scope="col">状态</th></tr></thead>
+      <tbody>${months.map(row => {
+        const p = row.published;
+        const [label, tone] = status(p);
+        return `<tr><td><button class="btn btn-sm btn-ghost" data-boundary-loss="${esc(row.period)}"
+          aria-label="${esc(row.period)} 查看损失依据">${esc(row.period)}</button></td>
+          <td>${value(p?.data.inputTce)}</td><td>${value(p?.data.utilizationTce)}</td>
+          <td>${percent(p?.utilizationRate)}</td><td>${value(p?.data.lossTce)}</td>
+          <td>${percent(p?.lossRate)}</td><td>${value(p?.differenceTce)}</td>
+          <td><span class="tag ${tone}">${label}</span></td></tr>`;
+      }).join('')}</tbody></table></div>
+      <p class="small muted">终端利用率和损失率分别按已确认的终端利用量、已计量损失除以能源输入计算。输入为零或计量未齐时，比例留空。</p>`;
+  }
+
   function openDialog(title, body, foot, onClose) {
-    const origin = document.activeElement;
-    const dialog = modal({ title, body, foot, width: 680,
-      onClose: () => { if (origin?.isConnected) origin.focus(); onClose?.(); } });
-    const panel = dialog.el.querySelector('[role="dialog"]');
-    panel.setAttribute('aria-label', title);
-    panel.querySelectorAll('a[href^="#"]').forEach(link => link.addEventListener('click', dialog.close));
-    panel.addEventListener('keydown', e => {
-      if (e.key !== 'Tab') return;
-      const buttons = [...panel.querySelectorAll('button, a[href], input, textarea, summary')]
-        .filter(el => !el.disabled && el.tabIndex >= 0 && el.getClientRects().length);
-      const first = buttons[0], last = buttons.at(-1);
-      if (buttons.length && ((e.shiftKey && document.activeElement === first) || (!e.shiftKey && document.activeElement === last))) {
-        e.preventDefault();
-        (e.shiftKey ? last : first).focus();
-      }
-    });
-    panel.querySelector('[data-close]').focus();
+    const dialog = modal({ title, body, foot, width: 680, onClose });
+    dialog.el.querySelectorAll('a[href^="#"]').forEach(link => link.addEventListener('click', dialog.close));
     return dialog;
   }
 
@@ -72,7 +76,7 @@
         ' · ' + esc(data[ref]) : ''}</div>`).join('') : '';
     };
     const before = snapshot(row.before), after = snapshot(row.after);
-    return `<details class="boundary-history"><summary>${esc(dateTime(row.at))} · ${esc(row.action)} · ${esc(row.actor)}</summary>
+    return `<details class="boundary-history detail-disclosure"><summary>${esc(dateTime(row.at))} · ${esc(row.action)} · ${esc(row.actor)}</summary>
       ${before ? '<p class="small muted">变更前</p>' + before : ''}${after ? '<p class="small muted">变更后</p>' + after : ''}</details>`;
   }
 
@@ -170,15 +174,16 @@
       const dialog = openDialog('导入月度边界计量', `<div class="stack">
         <p class="small muted">使用 UTF-8 CSV 模板，每行一个月份，来源依据使用单行。预览可发现重复月份与已有记录。</p>
         <button class="btn btn-sm" type="button" data-boundary-template>下载 CSV 模板</button>
-        <label for="boundary-file">计量文件</label><input id="boundary-file" type="file" accept=".csv,text/csv">
+        ${UI.filePicker('boundary-file', 'file', '计量 CSV 文件', { required: false })}
         <div data-boundary-preview aria-live="polite"></div><p role="alert" class="err-msg" data-boundary-import-error></p>
         </div>`, '<button class="btn" data-close>关闭</button><button class="btn" data-preview>预览</button><button class="btn btn-primary" data-import disabled>导入草稿</button>');
-      const el = dialog.el, file = el.querySelector('#boundary-file');
+      const el = dialog.el;
       const previewHost = el.querySelector('[data-boundary-preview]');
       const error = el.querySelector('[data-boundary-import-error]');
       const commit = el.querySelector('[data-import]');
       let reviewed = null, working = false;
       const invalidate = () => { reviewed = null; commit.disabled = true; previewHost.textContent = ''; error.textContent = ''; };
+      const { field: file, setDisabled, message } = UI.bindFilePicker(el, commit, el.querySelector('[data-preview]'), invalidate);
       const display = result => {
         previewHost.innerHTML = `<ul class="boundary-preview">${result.rows.map(row => `<li>
           <b>第 ${esc(row.line)} 行 ${esc(row.period || '')}</b>
@@ -195,7 +200,7 @@
         working = true;
         error.textContent = '';
         const stop = busy(btn);
-        file.disabled = true;
+        setDisabled(true);
         const payload = new FormData();
         payload.append('file', selected);
         try {
@@ -211,6 +216,7 @@
           } else {
             display(result);
             reviewed = result.valid ? selected : null;
+            message(reviewed ? '校验通过，可确认导入为草稿。' : '校验未通过，请修正下方错误后重新选择文件。', !reviewed);
           }
         } catch (e) {
           reviewed = null;
@@ -219,12 +225,11 @@
         } finally {
           stop();
           commit.disabled = !reviewed;
-          file.disabled = false;
+          setDisabled(false);
           working = false;
         }
       };
-      file.onchange = invalidate;
-      el.querySelector('[data-boundary-template]').onclick = () => CarbonAPI.download(flowApi + '/template');
+      el.querySelector('[data-boundary-template]').onclick = e => CsvImport.template(e.currentTarget, flowApi + '/template');
       el.querySelector('[data-preview]').onclick = e => send(false, e.currentTarget);
       commit.onclick = e => send(true, e.currentTarget);
     }
@@ -251,12 +256,18 @@
 
     function paint(view) {
       const empty = view.months.filter(r => !complete(r.published)).length;
+      const shortcutLabel = host.closest('#eb-result')?.querySelector('[data-eb-summary]');
+      const gap = view.months.find(r => !complete(r.published));
+      if (shortcutLabel) shortcutLabel.textContent = gap
+        ? '边界待补 ' + empty + ' 个月 · ' + gap.period + ' ' + (missing(gap.published?.data).join('、') || '待确认')
+        : '查看逐月边界计量';
       const warnings = view.months.filter(r => r.published?.overTolerance).length;
       const pending = view.months.filter(r => r.work?.state === 'submitted').length;
       const shortcut = empty === view.months.length && view.latestPeriod &&
         (view.latestPeriod < range.from || view.latestPeriod > range.to)
         ? `<a class="btn btn-sm" href="${esc(url(inFlow ? flowPath : balancePath, {from: view.latestPeriod, to: view.latestPeriod}))}">查看最近有计量的月份</a>` : '';
-      info.innerHTML = `<div class="boundary-summary toolbar">
+      info.innerHTML = `${inFlow ? `<h3 style="margin-top:0">能效与损失分析</h3>${lossTable(view.months)}` : ''}
+      <div class="boundary-summary toolbar">
         <span>${view.months.length} 个月 · 待补计量 ${empty} · 超容差 ${warnings}${pending ? ' · 待复核 ' + pending : ''}</span>
         ${shortcut}${inFlow && view.canEdit ? '<button class="btn btn-sm" data-boundary-open-import>导入计量</button>' : ''}
       </div><ul class="boundary-months">${view.months.map(row => {
@@ -277,6 +288,8 @@
       }
       const byMonth = new Map(view.months.map(row => [row.period, row]));
       info.querySelectorAll('[data-boundary-month]').forEach(btn => btn.onclick = () => openCurrent(btn));
+      info.querySelectorAll('[data-boundary-loss]').forEach(btn => btn.onclick = () =>
+        showMonth(byMonth.get(btn.dataset.boundaryLoss), { ...view, canEdit: false, canReview: false }));
       const importButton = info.querySelector('[data-boundary-open-import]');
       if (importButton) importButton.onclick = showImport;
       if (openMonth && byMonth.has(openMonth)) {
@@ -295,6 +308,8 @@
         if (host.isConnected && request === current) paint(view);
       } catch (e) {
         if (!host.isConnected || request !== current) return;
+        const summary = host.closest('#eb-result')?.querySelector('[data-eb-summary]');
+        if (summary) summary.textContent = '边界计量读取失败，前往重试';
         info.innerHTML = `<p role="alert">${esc(e.message)}</p><button class="btn btn-sm" data-boundary-retry>重试</button>`;
         info.querySelector('[data-boundary-retry]').onclick = () => load();
       }

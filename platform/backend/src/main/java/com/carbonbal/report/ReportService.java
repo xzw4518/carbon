@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.carbonbal.accounting.AccountingDtos;
 import com.carbonbal.accounting.AccountingService;
+import com.carbonbal.analysis.EnergyIntensityService;
 import com.carbonbal.audit.AuditService;
 import com.carbonbal.auth.CurrentUser;
 import com.carbonbal.common.BizException;
@@ -17,11 +18,6 @@ import com.carbonbal.factor.EmissionFactor;
 import com.carbonbal.factor.FactorService;
 import com.carbonbal.footprint.ProductFootprint;
 import com.carbonbal.footprint.ProductFootprintMapper;
-import com.carbonbal.output.EnergyOutputMath;
-import com.carbonbal.output.ProductionValue;
-import com.carbonbal.output.ProductionValueMapper;
-import com.carbonbal.output.TotalValue;
-import com.carbonbal.output.TotalValueMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -43,14 +39,13 @@ public class ReportService {
     private final DeviceReadingMapper readings;
     private final DeviceMapper devices;
     private final FactorService factors;
-    private final ProductionValueMapper production;
-    private final TotalValueMapper totals;
+    private final EnergyIntensityService intensity;
     private final org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     public ReportService(ReportMapper reports, AccountingService accounting, PdfBuilder pdf,
                          AuditService audit, ProductFootprintMapper footprints,
                          DeviceReadingMapper readings, DeviceMapper devices, FactorService factors,
-                         ProductionValueMapper production, TotalValueMapper totals,
+                         EnergyIntensityService intensity,
                          org.springframework.jdbc.core.JdbcTemplate jdbc) {
         this.reports = reports;
         this.accounting = accounting;
@@ -60,8 +55,7 @@ public class ReportService {
         this.readings = readings;
         this.devices = devices;
         this.factors = factors;
-        this.production = production;
-        this.totals = totals;
+        this.intensity = intensity;
         this.jdbc = jdbc;
     }
 
@@ -70,10 +64,33 @@ public class ReportService {
         String t = (type == null || type.isBlank()) ? "carbon" : type;
         return switch (t) {
             case "carbon" -> generateCarbon(period);
-            case "energy" -> generateEnergy(period);
+            case "energy" -> generateEnergy(period, false);
             case "footprint" -> generateFootprint(footprintId);
             default -> throw BizException.validation("报告类型只能是 carbon / energy / footprint");
         };
+    }
+
+    @Transactional
+    public int generateScheduledMonth(String period) {
+        requirePeriod(period);
+        long org = CurrentUser.orgId();
+        jdbc.queryForObject("select id from org where id=? for update", Long.class, org);
+        jdbc.queryForList("select id from accounting_period where org_id=? and period=? for update", Long.class, org, period);
+        var accountingPeriod = accounting.get(period);
+        if (accountingPeriod.id() != null && !submitted(accountingPeriod.status())) return 0;
+        int created = 0;
+        if (accountingPeriod.id() != null && accountingPeriod.calcVersion() != null && accountingPeriod.calcVersion() > 0
+                && !reportExists(org, "carbon", period)) {
+            generateCarbon(period);
+            created++;
+        }
+        if (!reportExists(org, "energy", period) && generateEnergy(period, true) != null) created++;
+        return created;
+    }
+
+    private boolean reportExists(long org, String type, String period) {
+        return reports.selectCount(Wrappers.<Report>lambdaQuery().eq(Report::getOrgId, org).eq(Report::getReportType, type)
+                .eq(Report::getPeriodLabel, period).eq(Report::getDisabled, 0)) > 0;
     }
 
     private ReportDtos.Meta generateCarbon(String period) {
@@ -90,7 +107,7 @@ public class ReportService {
                 "碳排放核算报告_" + period + "_v" + p.calcVersion() + ".pdf", bytes);
     }
 
-    private ReportDtos.Meta generateEnergy(String period) {
+    private ReportDtos.Meta generateEnergy(String period, boolean scheduled) {
         requirePeriod(period);
         AccountingDtos.PeriodView pv = accounting.get(period);
         if (pv != null && pv.id() != null && !submitted(pv.status())) {
@@ -107,7 +124,10 @@ public class ReportService {
                 .ge(DeviceReading::getTs, from)
                 .le(DeviceReading::getTs, to)
                 .eq(DeviceReading::getStatus, "正常"));
-        if (rs.isEmpty()) throw BizException.validation("该月份没有可用的设备读数，无法生成能源报告");
+        if (rs.isEmpty()) {
+            if (scheduled) return null;
+            throw BizException.validation("该月份没有可用的设备读数，无法生成能源报告");
+        }
 
         Map<Long, Device> devMap = new HashMap<>();
         devices.selectList(Wrappers.<Device>lambdaQuery().eq(Device::getOrgId, CurrentUser.orgId()))
@@ -130,11 +150,14 @@ public class ReportService {
             a[1] = a[1].add(tce);
             a[2] = a[2].add(emission);
         }
-        if (agg.isEmpty()) throw BizException.validation("该月份的读数不属于可折标能源品种，无法生成能源报告");
+        if (agg.isEmpty()) {
+            if (scheduled) return null;
+            throw BizException.validation("该月份的读数不属于可折标能源品种，无法生成能源报告");
+        }
 
         BigDecimal totalTce = agg.values().stream().map(a -> a[1]).reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal totalEmission = agg.values().stream().map(a -> a[2]).reduce(BigDecimal.ZERO, BigDecimal::add);
-        BigDecimal outputValue = outputValue(period);
+        EnergyIntensityService.Month intensities = intensity.view(period, period).months().get(0);
 
         List<ReportDtos.EnergyLine> lines = agg.entrySet().stream()
                 .map(e -> new ReportDtos.EnergyLine(e.getKey(), e.getValue()[0].setScale(4, RoundingMode.HALF_UP),
@@ -146,7 +169,7 @@ public class ReportService {
 
         ReportDtos.EnergySummary summary = new ReportDtos.EnergySummary(period, lines,
                 totalTce.setScale(4, RoundingMode.HALF_UP),
-                totalEmission.setScale(4, RoundingMode.HALF_UP), outputValue);
+                totalEmission.setScale(4, RoundingMode.HALF_UP), intensities);
         byte[] bytes = pdf.buildEnergy(summary, orgName(), CurrentUser.username());
         Long periodId = accounting.get(period).id();
         return persist("energy", periodId, periodId, period, null,
@@ -287,18 +310,6 @@ public class ReportService {
     private String orgName() {
         String name = jdbc.queryForObject("select name from org where id = ?", String.class, CurrentUser.orgId());
         return name == null ? "" : name;
-    }
-
-    private BigDecimal outputValue(String period) {
-        List<ProductionValue> products = production.selectList(Wrappers.<ProductionValue>lambdaQuery()
-                        .eq(ProductionValue::getOrgId, CurrentUser.orgId())
-                        .eq(ProductionValue::getPeriod, period)
-                        .eq(ProductionValue::getDisabled, 0));
-        List<TotalValue> total = totals.selectList(Wrappers.<TotalValue>lambdaQuery()
-                        .eq(TotalValue::getOrgId, CurrentUser.orgId())
-                        .eq(TotalValue::getPeriod, period)
-                        .eq(TotalValue::getDisabled, 0));
-        return EnergyOutputMath.output(products, total).value();
     }
 
     private void requirePeriod(String period) {

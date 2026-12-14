@@ -80,6 +80,8 @@
     try { json = await res.json(); } catch (e) { json = null; }
     if (!res.ok || !json || json.status !== 0) {
       const err = new Error((json && json.body && json.body.message) || ('请求失败 ' + res.status));
+      const trace = res.headers.get('X-Request-Id') || json?.requestId;
+      if (trace) err.message += ' · 请求编号 ' + trace;
       err.code = json ? json.status : res.status;
       err.detail = json && json.body ? json.body.detail : null;
       throw err;
@@ -189,7 +191,7 @@
     card.classList.remove('hide');
     list.innerHTML = tenants.map(t => `<div class="tenant-item" data-org="${t.orgId}">
       <b>${UI.esc(t.orgName || ('企业 ' + t.orgId))}</b>
-      <span>${UI.esc(roleLabel(t.role))}</span></div>`).join('');
+      <span>企业编号 ${t.orgId} · ${UI.esc(roleLabel(t.role))}</span></div>`).join('');
     list.querySelectorAll('[data-org]').forEach(el => el.onclick = async () => {
       try {
         await chooseTenant(Number(el.dataset.org));
@@ -234,7 +236,7 @@
     const snap = inPlatform() ? {} : await request('GET', '/bootstrap?year=' + year);
     Object.keys(window.DB || {}).forEach(k => { delete window.DB[k]; });
     // 快照会按页面权限裁剪，这里先补空结构，避免页面在缺失键上取值崩溃
-    Object.assign(window.DB, emptyDb(), snap);
+    Object.assign(window.DB, emptyDb(), snap, { refreshedAt: Date.now() });
     try {
       paintUser();
       applyRole();
@@ -372,11 +374,11 @@
     }
     UI.modal({
       title: '切换企业', width: 460,
-      body: `<div class="small muted" style="margin-bottom:10px">切换后将重新加载该企业的数据</div>
+      body: `<div class="small muted" style="margin-bottom:10px">切换后将清空当前页签和未保存内容，请先保存。</div>
         <div class="stack">${list.map(t => `<div class="between" data-org="${t.orgId}"
           style="padding:11px 13px;border:1px solid ${t.orgId === me.currentOrgId ? '#12A374' : '#E2E8E5'};border-radius:10px;cursor:pointer">
           <div><b>${UI.esc(t.orgName || ('企业 ' + t.orgId))}</b>
-            <div class="small muted">${UI.esc(roleLabel(t.role))}</div></div>
+            <div class="small muted">企业编号 ${t.orgId} · ${UI.esc(roleLabel(t.role))}</div></div>
           ${t.orgId === me.currentOrgId ? '<span class="tag tag-ok dot">当前</span>' : ''}
         </div>`).join('')}</div>`,
       foot: `<button class="btn" data-close>取消</button>`,
@@ -386,13 +388,9 @@
           if (orgId === me.currentOrgId) { close(); return; }
           try {
             await request('POST', '/auth/switch-tenant', { orgId });
-            Object.keys(window.DB || {}).forEach(k => { delete window.DB[k]; });
-            me = null;
-            await load();
-            close();
-            location.hash = '#/home';
-            UI.render();
-            toast('ok', '已切换企业', (me && me.orgName) || '');
+            // 清除所有页面闭包中的上一企业数据，即使原本就在首页也重新加载。
+            history.replaceState(null, '', '/app/');
+            location.reload();
           } catch (e) {
             toast('err', e.message);
           }
@@ -462,11 +460,16 @@
       el.className = 'ctx-banner';
       view.parentNode.insertBefore(el, view);
     }
+    if (me && !me.impersonating && !inPlatform() && me.tenants?.length > 1) {
+      el.style.display = '';
+      el.textContent = '当前企业 ' + me.orgName + ' · 企业编号 ' + me.currentOrgId;
+      return;
+    }
     if (!me || !me.impersonating) { el.style.display = 'none'; return; }
     el.style.display = '';
     el.innerHTML = `<span class="ctx-dot"></span>
-      <span><b>超级管理员</b> 正在以「${UI.esc(me.orgName || '')}」租户上下文操作</span>
-      <span class="small muted">不受角色与职责分离限制，操作留痕</span>
+      <span><b>超级管理员</b> 正在代管「${UI.esc(me.orgName || '')}」 · 企业编号 ${UI.esc(me.currentOrgId)}</span>
+      <span class="small muted">请核对企业后操作。代管操作保留审计记录。</span>
       <span class="spacer" style="flex:1"></span>
       <button class="btn btn-sm" id="ctx-exit">退出租户</button>`;
     el.querySelector('#ctx-exit').onclick = async () => {
@@ -533,6 +536,7 @@
     if (!mask) return;
     document.body.classList.remove('authed');
     mask.classList.remove('hide');
+    authError('');
     document.querySelector('#auth-err').textContent = msg || '';
     // 退出或会话过期后回到登录页，旧验证码多半已用过/过期，换一张
     fetchCaptcha().catch(() => {});
@@ -557,13 +561,22 @@
     if (!document.querySelector('#auth-cap-img').src) {
       fetchCaptcha().catch(() => {});
     }
-    const err = document.querySelector('#auth-err');
-    if (err) err.textContent = '';
+    authError('');
   }
 
   function authError(msg) {
     const el = document.querySelector('#auth-err');
-    if (el) el.textContent = msg || '';
+    if (!el) return;
+    document.querySelectorAll('.auth-field [aria-invalid]').forEach(i => { i.removeAttribute('aria-invalid'); i.removeAttribute('aria-describedby'); });
+    const id = /图形|图片/.test(msg) ? 'cap' : /短信/.test(msg) ? 'code' :
+      /11 位手机号/.test(msg) ? 'phone' : authTab === 'sms' ? 'code' : 'pwd';
+    const input = document.querySelector('#auth-' + id);
+    if (msg && input?.offsetWidth) {
+      input.closest('.auth-field').append(el);
+      input.setAttribute('aria-invalid','true');
+      input.setAttribute('aria-describedby','auth-err');
+    } else document.querySelector('#auth-login').after(el);
+    el.textContent = msg || '';
   }
 
   function startCountdown() {
@@ -593,9 +606,9 @@
       t.onclick = () => switchAuthTab(t.dataset.authTab);
     });
     const capImg = document.querySelector('#auth-cap-img');
+    document.querySelector('#auth-refresh').onclick = () => capImg.click();
     if (capImg) capImg.onclick = () => fetchCaptcha().catch(e => authError(e.message));
-    // 进入登录页就取一张验证码，密码页签同样需要
-    fetchCaptcha().catch(() => {});
+    // showLogin 统一获取验证码，避免启动时覆盖已经显示的第一张图形验证码。
     const send = document.querySelector('#auth-send');
     if (send) {
       send.onclick = async () => {
@@ -811,13 +824,19 @@
         const ts = readingTime(d.date);
         must(ts, '请选择有效的数据时间');
         if (editing) {
-          const body = {
-            version: rec.version, ts, qty: num(d.qty), unit: d.unit, rate: num(d.rate),
-            source: d.source || '手工补录', status: d.status || '正常', remark: d.remark || ''
-          };
+          const body = { version: rec.version };
+          if (ts !== readingTime(rec.date)) body.ts = ts;
+          for (const key of ['qty', 'rate', 'unit', 'source', 'status', 'remark']) {
+            const value = key === 'qty' || key === 'rate' ? num(d[key]) : d[key];
+            if (value !== (rec[key] ?? '')) body[key] = value;
+          }
+          if (body.ts && ts.slice(0, 7) !== rec.date.slice(0, 7) && !await UI.confirm({
+            title: '确认跨月更正', content: '读数将从 ' + rec.date.slice(0, 7) + ' 移至 ' + ts.slice(0, 7)
+              + '。两个月都需要允许修改，已计算的期间需重新核算。', okText: '确认更正'
+          })) return null;
           await request('PUT', '/device-readings/' + rec.dbId, body);
         } else {
-          const dev = devList().find(x => x.name === d.device);
+          const dev = devList().find(x => String(x.dbId) === d.deviceId);
           must(dev, '请选择设备');
           const body = {
             deviceId: dev.dbId, ts, qty: num(d.qty), unit: d.unit,
@@ -993,7 +1012,7 @@
     return true;
   }
 
-  async function exportResource(cfg) {
+  async function exportResource(cfg, filters = {}) {
     const map = {
       '产品列表': 'products',
       '产品产值': 'production-values',
@@ -1016,7 +1035,15 @@
       toast('warn', '该页导出尚未接入后端', cfg.title);
       return true;
     }
-    await download('/export?resource=' + resource);
+    const query = new URLSearchParams({resource});
+    if (resource === 'energy-mgmt') {
+      if (filters.year) {
+        query.set('from', filters.year + '-01-01');
+        query.set('to', filters.year + '-12-31');
+      }
+      if (filters.keyword) query.set('keyword', filters.keyword);
+    }
+    await download('/export?' + query);
     return true;
   }
 

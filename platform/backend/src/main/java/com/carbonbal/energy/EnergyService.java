@@ -9,6 +9,7 @@ import com.carbonbal.common.PageResult;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -25,19 +26,37 @@ public class EnergyService {
         this.audit = audit;
     }
 
-    public PageResult<EnergyMgmt> listMgmt(int page, int size, String keyword) {
+    public PageResult<EnergyMgmt> listMgmt(int page, int size, String keyword, Integer year) {
+        if (year != null && (year < 1000 || year > 9999)) throw BizException.validation("请输入四位年度");
+        LocalDate first = year == null ? null : LocalDate.of(year, 1, 1);
         Page<EnergyMgmt> p = new Page<>(Math.max(page, 1), Math.min(Math.max(size, 1), 200));
         mgmtMapper.selectPage(p, Wrappers.<EnergyMgmt>lambdaQuery()
                 .eq(EnergyMgmt::getOrgId, CurrentUser.orgId())
                 .eq(EnergyMgmt::getDisabled, 0)
+                .between(first != null, EnergyMgmt::getAtDate, first, first == null ? null : first.withMonth(12).withDayOfMonth(31))
                 .and(keyword != null && !keyword.isBlank(), w -> w
                         .like(EnergyMgmt::getOrgName, keyword).or().like(EnergyMgmt::getDuty, keyword))
                 .orderByDesc(EnergyMgmt::getAtDate));
+        p.getRecords().forEach(m -> m.setContact(visibleContact(m.getContact())));
         return PageResult.of(p);
+    }
+
+    /** 列表、只读详情和 CSV 共用同一规则。短号不展示原文。 */
+    public static String visibleContact(String contact) {
+        if ("admin".equals(CurrentUser.role()) || contact == null || contact.isBlank()) return contact;
+        String digits = contact.replaceAll("[^0-9]", "");
+        if (digits.matches("1[3-9][0-9]{9}")) return com.carbonbal.common.Hashes.maskPhone(digits);
+        return digits.length() < 7 ? "****" : digits.substring(0, 2) + "****" + digits.substring(digits.length() - 2);
     }
 
     /** 单条详情：不存在或不属于本企业统一 404。 */
     public EnergyMgmt detailMgmt(Long id) {
+        EnergyMgmt m = editMgmt(id);
+        m.setContact(visibleContact(m.getContact()));
+        return m;
+    }
+
+    public EnergyMgmt editMgmt(Long id) {
         EnergyMgmt m = id == null ? null : mgmtMapper.selectOne(Wrappers.<EnergyMgmt>lambdaQuery()
                 .eq(EnergyMgmt::getId, id)
                 .eq(EnergyMgmt::getOrgId, CurrentUser.orgId())
@@ -85,6 +104,9 @@ public class EnergyService {
     @Transactional
     public EnergyMgmt updateMgmt(Long id, EnergyDtos.MgmtReq req) {
         EnergyMgmt old = requireMgmt(id);
+        // 旧客户端可能直接把列表的掩码回传，保留库中原号码。
+        boolean masked = req.contact() != null && req.contact().contains("****")
+                && req.contact().equals(visibleContact(old.getContact()));
         int rows = mgmtMapper.update(null, Wrappers.<EnergyMgmt>lambdaUpdate()
                 .eq(EnergyMgmt::getId, id)
                 .eq(req.version() != null, EnergyMgmt::getVersion, req.version())
@@ -95,7 +117,7 @@ public class EnergyService {
                 .set(EnergyMgmt::getPost, req.post())
                 .set(EnergyMgmt::getCharge, req.charge())
                 .set(EnergyMgmt::getFiller, req.filler())
-                .set(EnergyMgmt::getContact, req.contact())
+                .set(!masked, EnergyMgmt::getContact, req.contact())
                 .set(EnergyMgmt::getSystemName, req.systemName())
                 .set(EnergyMgmt::getReport, req.report())
                 .set(EnergyMgmt::getFiling, req.filing())

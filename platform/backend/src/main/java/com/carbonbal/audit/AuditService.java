@@ -75,12 +75,12 @@ public class AuditService {
     }
 
     /** 租户内审计分页：时间区间、模块、动作、操作人、关键词（对象 ID / 操作人 / 动作名）。 */
-    public Map<String, Object> page(int page, int size, String entity, String action, String actor,
+    public Map<String, Object> page(int page, int size, String entity, String entityId, String action, String actor,
                                     String keyword, String from, String to) {
         int p = Math.max(page, 1);
         int s = Math.min(Math.max(size, 1), 200);
-        Long total = mapper.selectCount(query(entity, action, actor, keyword, from, to));
-        List<AuditLog> rows = mapper.selectList(query(entity, action, actor, keyword, from, to)
+        Long total = mapper.selectCount(query(entity, entityId, action, actor, keyword, from, to));
+        List<AuditLog> rows = mapper.selectList(query(entity, entityId, action, actor, keyword, from, to)
                 .orderByDesc(AuditLog::getId)
                 .last("LIMIT " + s + " OFFSET " + (long) (p - 1) * s));
         // 历史数据可能没有中文标签或标签与动作同名：读时按同一份映射补齐
@@ -134,11 +134,12 @@ public class AuditService {
         return m;
     }
 
-    private LambdaQueryWrapper<AuditLog> query(String entity, String action, String actor,
+    private LambdaQueryWrapper<AuditLog> query(String entity, String entityId, String action, String actor,
                                                String keyword, String from, String to) {
         LambdaQueryWrapper<AuditLog> q = Wrappers.<AuditLog>lambdaQuery()
                 .eq(AuditLog::getOrgId, CurrentUser.orgId())
                 .eq(notBlank(entity), AuditLog::getEntity, trim(entity))
+                .eq(notBlank(entityId), AuditLog::getEntityId, trim(entityId))
                 .eq(notBlank(action), AuditLog::getAction, trim(action));
         if (notBlank(actor)) q.like(AuditLog::getActor, trim(actor));
         if (notBlank(keyword)) {

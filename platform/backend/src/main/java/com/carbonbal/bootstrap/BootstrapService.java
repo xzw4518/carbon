@@ -322,6 +322,11 @@ public class BootstrapService {
                     stage.put("transport", f.getStageTransport() == null ? BigDecimal.ZERO : f.getStageTransport());
                     stage.put("make", f.getStageMake() == null ? BigDecimal.ZERO : f.getStageMake());
                     m.put("stage", stage);
+                    List<String> missingStages = new java.util.ArrayList<>();
+                    if (f.getStageRaw() == null) missingStages.add("原材料获取");
+                    if (f.getStageTransport() == null) missingStages.add("原材料运输");
+                    if (f.getStageMake() == null) missingStages.add("生产制造");
+                    m.put("missingStages", missingStages);
                     return m;
                 }).toList();
     }
@@ -537,6 +542,7 @@ public class BootstrapService {
                     m.put("name", d.getName());
                     m.put("code", d.getCode());
                     m.put("energyType", d.getEnergyType());
+                    m.put("activityUnit", d.getEnergyType() == null ? "" : EnergyMath.unit(d.getEnergyType()));
                     m.put("unit", d.getUnit());
                     m.put("status", d.getStatus());
                     m.put("facilityId", d.getFacilityId());
@@ -649,7 +655,7 @@ public class BootstrapService {
     private List<Map<String, Object>> reportRows(Long org) {
         return reports.selectList(Wrappers.<Report>lambdaQuery()
                         .select(Report::getId, Report::getReportType, Report::getPeriodLabel,
-                                Report::getFileName, Report::getFileSize, Report::getGeneratedAt)
+                                Report::getFileName, Report::getFileSize, Report::getGeneratedAt, Report::getCalcVersion)
                         .eq(Report::getOrgId, org).eq(Report::getDisabled, 0)
                         .orderByDesc(Report::getId))
                 .stream().map(r -> {
@@ -664,6 +670,7 @@ public class BootstrapService {
                     m.put("name", r.getFileName().replace(".pdf", ""));
                     m.put("kind", kind);
                     m.put("period", r.getPeriodLabel());
+                    m.put("calcVersion", r.getCalcVersion());
                     m.put("size", size(r.getFileSize()));
                     m.put("at", r.getGeneratedAt() == null ? "" : r.getGeneratedAt().format(MIN));
                     m.put("status", "ready");
@@ -721,9 +728,11 @@ public class BootstrapService {
     private Map<String, Object> kpi(AnalysisDtos.Overview ov) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("energy", decimal(kpiValue(ov, 0)));
-        m.put("energyYoY", yoy(ov, 0));
+        m.put("energyYoY", ov.energyYoY());
+        m.put("priorEnergy", ov.priorEnergy());
         m.put("emission", decimal(kpiValue(ov, 1)));
-        m.put("emissionYoY", yoy(ov, 1));
+        m.put("emissionYoY", ov.emissionYoY());
+        m.put("priorEmission", ov.priorEmission());
         m.put("intensity", decimal(kpiValue(ov, 2)));
         m.put("intensityYoY", 0);
         m.put("quotaUsage", ov.quota() == null ? BigDecimal.ZERO : ov.quota().ratio());
@@ -733,14 +742,6 @@ public class BootstrapService {
 
     private String kpiValue(AnalysisDtos.Overview ov, int i) {
         return ov.kpis() != null && ov.kpis().size() > i ? ov.kpis().get(i).value() : "0";
-    }
-
-    private BigDecimal yoy(AnalysisDtos.Overview ov, int i) {
-        if (ov.kpis() == null || ov.kpis().size() <= i) return BigDecimal.ZERO;
-        String foot = ov.kpis().get(i).foot();
-        if (foot == null) return BigDecimal.ZERO;
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("([+-]?\\d+(?:\\.\\d+)?)%").matcher(foot);
-        return m.find() ? new BigDecimal(m.group(1)) : BigDecimal.ZERO;
     }
 
     private List<Map<String, Object>> monthly(AnalysisDtos.Overview ov) {
@@ -794,53 +795,22 @@ public class BootstrapService {
                         .eq(com.carbonbal.quota.QuotaYear::getDisabled, 0)
                         .orderByDesc(com.carbonbal.quota.QuotaYear::getQuotaYear));
         BigDecimal usedOv = ov.quota() == null ? BigDecimal.ZERO : ov.quota().used();
-        if (!qs.isEmpty()) {
-            com.carbonbal.quota.QuotaYear cur = qs.stream()
-                    .filter(q -> q.getQuotaYear() != null && q.getQuotaYear() == year)
-                    .findFirst().orElse(qs.get(0));
-            m.put("year", year);
-            m.put("total", cur.getTotalQty() == null ? BigDecimal.ZERO : cur.getTotalQty());
-            m.put("used", usedOv);
-            m.put("next", cur.getNextYearQty() == null ? BigDecimal.ZERO : cur.getNextYearQty());
-            m.put("target", new BigDecimal("6.5"));
-            List<Map<String, Object>> history = new ArrayList<>();
-            qs.forEach(q -> {
-                Map<String, Object> h = new LinkedHashMap<>();
-                h.put("year", q.getQuotaYear());
-                h.put("total", q.getTotalQty());
-                h.put("used", q.getQuotaYear() != null && q.getQuotaYear() == year ? usedOv : BigDecimal.ZERO);
-                history.add(0, h);
-            });
-            m.put("history", history);
-            m.put("source", "quota_year");
-            return m;
-        }
-        String label = "碳配额";
-        List<CarbonAsset> list = assets.selectList(Wrappers.<CarbonAsset>lambdaQuery()
-                .eq(CarbonAsset::getOrgId, org).eq(CarbonAsset::getDisabled, 0)
-                .eq(CarbonAsset::getAssetYear, year));
-        BigDecimal total = list.stream().filter(a -> a.getName() != null && a.getName().contains(label))
-                .map(CarbonAsset::getQty).filter(Objects::nonNull).reduce(BigDecimal.ZERO, BigDecimal::add);
-        if (total.signum() == 0) {
-            total = list.stream().filter(a -> "配额资产".equals(a.getType()))
-                    .map(CarbonAsset::getQty).filter(Objects::nonNull).reduce(BigDecimal.ZERO, BigDecimal::add);
-        }
-        BigDecimal used = ov.quota() == null ? BigDecimal.ZERO : ov.quota().used();
+        var current = qs.stream().filter(q -> Objects.equals(q.getQuotaYear(), year)).findFirst().orElse(null);
+        BigDecimal total = ov.quota().total();
         m.put("year", year);
         m.put("total", total);
-        m.put("used", used);
-        m.put("next", total.multiply(new BigDecimal("0.943")).setScale(0, RoundingMode.HALF_UP));
+        m.put("used", usedOv);
+        m.put("next", current == null ? total.multiply(new BigDecimal("0.943")).setScale(0, RoundingMode.HALF_UP)
+                : current.getNextYearQty() == null ? BigDecimal.ZERO : current.getNextYearQty());
+        m.put("source", current == null ? "assets" : "quota_year");
         m.put("target", new BigDecimal("6.5"));
         List<Map<String, Object>> history = new ArrayList<>();
-        Map<Integer, BigDecimal> byYear = new LinkedHashMap<>();
-        list.stream().filter(a -> a.getAssetYear() != null).forEach(a ->
-                byYear.merge(a.getAssetYear(), a.getQty() == null ? BigDecimal.ZERO : a.getQty(), BigDecimal::add));
-        byYear.forEach((y, q) -> {
+        qs.forEach(q -> {
             Map<String, Object> h = new LinkedHashMap<>();
-            h.put("year", y);
-            h.put("total", q);
-            h.put("used", y == year ? used : BigDecimal.ZERO);
-            history.add(h);
+            h.put("year", q.getQuotaYear());
+            h.put("total", q.getTotalQty());
+            h.put("used", Objects.equals(q.getQuotaYear(), year) ? usedOv : BigDecimal.ZERO);
+            history.add(0, h);
         });
         m.put("history", history);
         return m;

@@ -22,12 +22,13 @@ public class AuditController {
     public ApiResponse list(@RequestParam(defaultValue = "1") int page,
                             @RequestParam(defaultValue = "20") int size,
                             @RequestParam(required = false) String entity,
+                            @RequestParam(required = false) String entityId,
                             @RequestParam(required = false) String action,
                             @RequestParam(required = false) String actor,
                             @RequestParam(required = false) String keyword,
                             @RequestParam(required = false) String from,
                             @RequestParam(required = false) String to) {
-        return ApiResponse.ok(audit.page(page, size, entity, action, actor, keyword, from, to));
+        return ApiResponse.ok(audit.page(page, size, entity, entityId, action, actor, keyword, from, to));
     }
 
     @GetMapping("/facets")

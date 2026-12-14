@@ -42,6 +42,8 @@ Thumbs.db
 
 # 分享/导出临时产物
 .trae-html-share-packages/
+# 视觉审查产物（截图/PDF/报告，21MB，不进代码仓库）
+outputs/
 
 # 本地归档（不参与构建，仅本机留存的历史资料）
 .archive/

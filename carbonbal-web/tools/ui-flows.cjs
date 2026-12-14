@@ -58,12 +58,15 @@ async function login(page, phone, pwd, startHash = '') {
   await page.fill('#auth-phone', phone);
   await page.fill('#auth-pwd', pwd);
   await fillCaptcha(page);
-  await page.click('#auth-login');
-  await page.waitForFunction(() => {
-    const m = document.querySelector('#auth-mask');
-    return !m || m.classList.contains('hide');
-  }, null, { timeout: 25000 });
-  await page.waitForTimeout(900);
+  const [response] = await Promise.all([
+    page.waitForResponse(r => r.url().endsWith('/api/auth/login') && r.request().method() === 'POST'),
+    page.click('#auth-login')
+  ]);
+  const data = await response.json();
+  assert(response.ok() && data.status === 0, '登录失败：' + (data.body?.message || response.status()));
+  await page.locator('#auth-mask').waitFor({ state: 'hidden', timeout: 25000 });
+  await page.waitForFunction(() => window.__pagesReady === true, null, { timeout: 15000 });
+  await page.locator('#view .page:not(:has(.skel))').waitFor();
 }
 
 async function goto(page, hash) {
@@ -135,9 +138,12 @@ async function closeOverlay(page) {
   await check('L04 全局搜索跳转', async () => {
     await page.fill('#global-search', '配额');
     await page.press('#global-search', 'Enter');
+    assert(await page.locator('.search-options button:visible').count() >= 3, '多义词没有列出候选');
+    await page.press('#global-search', 'ArrowDown');
+    await page.press('#global-search', 'Enter');
     await page.waitForTimeout(900);
     const h = await page.evaluate(() => location.hash);
-    assert(h.includes('quota'), '未跳转到配额页：' + h);
+    assert(h === '#/carbon-emission/quota/list', '未跳转到预算管理：' + h);
     return h;
   });
 
@@ -210,9 +216,8 @@ async function closeOverlay(page) {
 
   await check('L11 审计详情弹窗', async () => {
     await goto(page, '#/system/audit');
-    await page.waitForTimeout(800);
     const btn = page.locator('[data-au-open]').first();
-    assert(await btn.count(), '没有详情按钮');
+    await btn.waitFor({ timeout: 12000 });
     await btn.click();
     await page.waitForSelector('.overlay', { timeout: 4000 });
     const text = await page.locator('.overlay').innerText();
@@ -316,6 +321,7 @@ async function closeOverlay(page) {
     await goto(page, '#/system/users');
     const btn = page.locator('[data-act="disable"]').first();
     assert(await btn.count(), '没有停用按钮');
+    await btn.locator('xpath=ancestor::details/summary').click();
     await btn.click();
     await page.waitForSelector('.overlay', { timeout: 4000 });
     const txt = await page.locator('.overlay').innerText();
@@ -452,7 +458,7 @@ async function closeOverlay(page) {
     await page.locator('.overlay [data-jump]').first().click();
     await page.waitForTimeout(800);
     const h = await page.evaluate(() => location.hash);
-    assert(h.includes('warning'), '未跳到预警记录：' + h);
+    assert(/warning.*recordId=\d+/.test(h), '未跳到对应预警：' + h);
     return h;
   });
 
@@ -468,26 +474,39 @@ async function closeOverlay(page) {
 
   await check('L36 报告生成闭环', async () => {
     const admin = await adminToken();
+    const current = new Date();
+    const previous = new Date(current.getFullYear(), current.getMonth() - 1, 1);
+    const month = previous.getFullYear() + '-' + String(previous.getMonth() + 1).padStart(2, '0');
+    const periodPath = '/api/accounting-periods/' + month;
     let rid = null;
     try {
       // 草稿期不允许生成正式报告：先核算并提交本期
-      const pv0 = await api('GET', '/api/accounting-periods/2026-11', admin);
+      const pv0 = await api('GET', periodPath, admin);
+      assert(pv0.status === 200, '无法读取上月核算期 ' + month);
       const st0 = pv0.body && pv0.body.body ? pv0.body.body.status : '';
       if (!['submitted', 'reviewed', 'approved', 'locked'].includes(st0)) {
-        await api('POST', '/api/accounting-periods/2026-11/calculate', admin);
-        const pv1 = await api('GET', '/api/accounting-periods/2026-11', admin);
-        await api('POST', '/api/accounting-periods/2026-11/submit', admin,
-          { version: pv1.body.body.version });
+        const calculation = st0 === 'calculated' ? pv0 : await api('POST', periodPath + '/calculate', admin);
+        assert(calculation.status === 200, '上月核算未完成：' + JSON.stringify(calculation.body?.body));
+        const submitted = await api('POST', periodPath + '/submit', admin, { version: calculation.body.body.version });
+        assert(submitted.status === 200, '上月核算提交失败：' + JSON.stringify(submitted.body?.body));
       }
       await goto(page, '#/carbon-report/calculation-report/query');
-      await page.click('#r-gen');
-      await page.waitForSelector('.overlay', { timeout: 4000 });
+      const [generated] = await Promise.all([
+        page.waitForResponse(r => r.url().endsWith('/api/reports') && r.request().method() === 'POST'),
+        page.click('#r-gen')
+      ]);
+      const payload = await generated.json();
+      assert(generated.status() === 200, '报告接口失败：' + JSON.stringify(payload.body));
+      assert(payload.body.periodLabel === month && payload.body.id, '报告月份或归档 ID 错误');
+      rid = payload.body.id;
       await page.waitForSelector('#gopen', { timeout: 15000 });
       const txt = await page.locator('#gres').innerText();
       assert(txt.includes('报告已生成'), '生成失败：' + txt.slice(0, 40));
-      const list = await api('GET', '/api/reports?type=carbon', admin);
-      const rows = (list.body.body && list.body.body.rows) || [];
-      rid = rows.length ? rows[0].id : null;
+      const [download] = await Promise.all([page.waitForEvent('download'), page.click('#gopen')]);
+      const stream = await download.createReadStream();
+      const chunks = [];
+      for await (const chunk of stream) chunks.push(chunk);
+      assert(Buffer.concat(chunks).subarray(0, 4).toString('ascii') === '%PDF', '下载内容不是 PDF');
       await closeOverlay(page);
       return 'PDF 已生成';
     } finally {
@@ -707,6 +726,7 @@ async function closeOverlay(page) {
     await pl.page.reload();
     await pl.page.locator('#tags [data-path="/platform/audit"].active').waitFor();
     await pl.page.click('#tag-more');
+    await pl.page.locator('#tag-menu.open').waitFor();
     await pl.page.click('#tag-menu [data-act="all"]');
     await pl.page.waitForURL('**/#/platform/overview');
     await pl.page.locator('#tags [data-path="/platform/audit"]').waitFor({ state: 'detached' });
@@ -838,7 +858,7 @@ async function closeOverlay(page) {
   await browser.close();
 
   // 收尾：本套件会真实走「计算 → 提交」，跑完把演示期间退回草稿并清理 TST 残留
-  try {
+  if (process.env.SKIP_L40_RESET !== '1') try {
     const { execSync } = require('child_process');
     const path = require('path');
     const reset = path.resolve(__dirname, '../../platform/backend/tools/reset-demo.sh');

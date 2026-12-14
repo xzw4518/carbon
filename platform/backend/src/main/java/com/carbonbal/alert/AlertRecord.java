@@ -20,6 +20,7 @@ public class AlertRecord {
     private String metric;
     private BigDecimal metricValue;
     private BigDecimal threshold;
+    private String triggerOp;
     private String unit;
     private String deviceCode;
     private LocalDateTime occurredAt;

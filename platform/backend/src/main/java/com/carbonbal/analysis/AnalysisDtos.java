@@ -20,8 +20,20 @@ public class AnalysisDtos {
 
     public record Sankey(List<List<SankeyNode>> layers, List<SankeyLink> links) {}
 
+    public record ReadingCoverage(String period, int included, int excluded, String latestIncluded) {}
+
     /** 六个分析页统一响应：KPI + 图序列 + 明细表 + 可选桑基。 */
-    public record View(List<Kpi> kpis, List<Series> series, Table table, Sankey sankey) {}
+    public record View(List<Kpi> kpis, List<Series> series, Table table, Sankey sankey, QuotaBasis quotaBasis,
+                       List<ReadingCoverage> readingCoverage) {
+        public View(List<Kpi> kpis, List<Series> series, Table table, Sankey sankey, QuotaBasis quotaBasis) {
+            this(kpis, series, table, sankey, quotaBasis, null);
+        }
+        public View(List<Kpi> kpis, List<Series> series, Table table, Sankey sankey) {
+            this(kpis, series, table, sankey, null);
+        }
+    }
+
+    public record QuotaBasis(int year, BigDecimal registered, BigDecimal estimated, BigDecimal difference) {}
 
     public record EnergyBalance(String from, String to, BigDecimal totalTce, BigDecimal intensity,
                                 Balance balance, List<EnergyMonth> months, List<EnergyFuel> fuels,
@@ -52,5 +64,6 @@ public class AnalysisDtos {
 
     public record Overview(Long orgId, String orgName, String orgShortName, Integer year,
                            List<Kpi> kpis, List<MonthPoint> monthly, List<Todo> todos,
-                           List<AlertBrief> alerts, Quota quota) {}
+                           List<AlertBrief> alerts, Quota quota, BigDecimal energyYoY, BigDecimal emissionYoY,
+                           BigDecimal priorEnergy, BigDecimal priorEmission) {}
 }

@@ -47,7 +47,7 @@
       ${metric('综合能耗', d.totalTce == null ? '无有效读数' : num(d.totalTce, 2), d.totalTce == null ? '' : 'tce', '按正常读数折标汇总')}
       ${metric('单位产值能耗', d.intensity == null ? '待补数据' : num(d.intensity, 4), d.intensity == null ? '' : 'tce/万元', '同区间能耗 ÷ 产值')}
       ${metric('平衡差额', d.balance.differenceTce == null ? '待补数据' : num(d.balance.differenceTce, 4), d.balance.differenceTce == null ? '' : 'tce', '查看平衡校验', 'eb-balance')}
-      ${metric('待核查事项', checks, '项', '查看待核查', 'eb-suggestions')}
+      ${metric('数据核查建议', checks, '项', '查看核查建议', 'eb-suggestions')}
     </div>`;
   }
 
@@ -98,7 +98,7 @@
       host.innerHTML = `<div class="card-head"><h2 class="card-title">优化与核查建议</h2>
         <label class="eb-check-filter">
           <input type="checkbox" id="eb-checks">
-          <span class="eb-check-pill"><span class="eb-check-mark" aria-hidden="true">${icon('check', 12)}</span>仅看待核查</span>
+          <span class="eb-check-pill"><span class="eb-check-mark" aria-hidden="true">${icon('check', 12)}</span>仅看数据核查类</span>
         </label></div><div data-eb-suggestion-results></div>`;
     }
     const checkbox = host.querySelector('#eb-checks');
@@ -119,8 +119,9 @@
       const row = rows[Number(button.dataset.ebDetail)];
       const related = referenceLinks(links[row.reference] || [], row.period || d.from, row.period || d.to);
       drawer({ title: row.title, body: `<div class="stack"><p class="small muted">${esc(row.period || (d.from + ' ~ ' + d.to))}</p>
-        <div><b>依据</b><p>${esc(row.basis)}</p></div><div><b>建议动作</b><p>${esc(row.action)}</p></div>
-        ${row.savingTce == null ? '' : `<div><b>分摊估算</b><p>${num(row.savingTce, 3)} tce，按同期产量与3级单耗阈值估算。</p></div>`}
+        <dl class="detail-fields"><div class="detail-full"><dt>依据</dt><dd>${esc(row.basis)}</dd></div>
+        <div class="detail-full"><dt>建议动作</dt><dd>${esc(row.action)}</dd></div>
+        ${row.savingTce == null ? '' : `<div class="detail-full"><dt>分摊估算</dt><dd>${num(row.savingTce, 3)} tce，按同期产量与3级单耗阈值估算。</dd></div>`}</dl>
         <div class="toolbar">${related}</div></div>` });
     });
   }
@@ -145,21 +146,29 @@
       const error = root.querySelector('#eb-filter-error');
       let seq = 0;
       function paint(d) {
-        output.innerHTML = `${overview(d)}${balancePanel(d)}
+        output.innerHTML = `${overview(d)}
+          <div class="toolbar" style="flex-wrap:wrap;margin-bottom:13px">
+            <span class="small muted">${d.totalTce == null ? '设备能耗待补' : '设备能耗可用'}</span>
+            <button class="btn btn-sm" data-eb-jump="eb-boundary-months" data-eb-summary>正在核对边界计量…</button>
+            <button class="btn btn-sm" data-eb-jump="eb-tasks">优化任务与审批</button></div>
+          ${balancePanel(d)}
           <div id="eb-boundary-months">${EnergyBoundary.panel('逐月计量与核查')}</div>
           <section class="card" id="eb-monthly" style="margin-bottom:13px"><div class="card-head">
-            <h2 class="card-title">月度用能明细</h2><label class="small muted right">能源品种
-            <select class="select" id="eb-fuel"><option value="">全部</option>${d.fuels.map(f =>
-              `<option value="${esc(f.name)}">${esc(f.name)}</option>`).join('')}</select></label></div><div id="eb-monthly-body"></div>
+            <h2 class="card-title">月度用能明细</h2><div class="field inline-filter right"><label for="eb-fuel">能源品种</label>
+            <select class="input" data-ui-select id="eb-fuel"><option value="">全部</option>${d.fuels.map(f =>
+              `<option value="${esc(f.name)}">${esc(f.name)}</option>`).join('')}</select></div></div><div id="eb-monthly-body"></div>
             <div class="card-body toolbar">${referenceLinks([...links.energy, ...links.report], d.from, d.to)}</div></section>
-          <section class="card" id="eb-suggestions"></section>`;
+          <section class="card" id="eb-suggestions" style="margin-bottom:13px"></section>
+          <section class="card" id="eb-tasks" data-scoped-optimization></section>`;
         const fuel = output.querySelector('#eb-fuel');
         const monthly = output.querySelector('#eb-monthly-body');
         const updateMonths = () => { monthly.innerHTML = monthlyPanel(d, fuel.value); };
         fuel.onchange = updateMonths;
+        UI.enhanceForm(output.querySelector('#eb-monthly .inline-filter'));
         updateMonths();
         const suggestions = output.querySelector('#eb-suggestions');
         suggestionsPanel(suggestions, d);
+        ScopedEfficiency.mount(output.querySelector('[data-scoped-optimization]'), 'tasks', {from: d.from, to: d.to});
         EnergyBoundary.mount(output.querySelector('[data-boundary-panel]'), {from: d.from, to: d.to}, 'balance');
         output.querySelectorAll('[data-eb-jump]').forEach(button => button.onclick = () => {
           if (button.dataset.ebJump === 'eb-suggestions') suggestionsPanel(suggestions, d, true);
