@@ -8,6 +8,7 @@ dist/*
 dist/**/*-m2-offline.tar.gz
 # 历史版本交付包已作废且体积大，不再入库
 dist/1.0.1/**
+dist/1.0.2/**
 platform/.tmp_pkg/
 platform/backend/target/
 

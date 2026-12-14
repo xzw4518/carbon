@@ -1,8 +1,8 @@
-# 能碳管理平台 1.0.2 交付包
+# 能碳管理平台 1.0.3 交付包
 
-生成时间：2026-12-07 15:27:49 +0800
+生成时间：2026-12-14 16:16:08 +0800
 版本来源：carbonbal-web/VERSION（事实源 platform/tools/lib-facts.sh）
-数据库：Flyway 120（38 个迁移）首次启动自动建表；演示数据由 Seeder 生成
+数据库：Flyway 129（47 个迁移）首次启动自动建表；演示数据由 Seeder 生成
 
 > 数据库只交「表结构 + 演示数据」：不包含任何本机历史数据导出，也不需要手工建表或导入 SQL 文件。
 
@@ -10,20 +10,20 @@
 
 | 文件 | 是什么 | 大小 | 给谁用 |
 |---|---|---|---|
-| carbonbal-1.0.2.zip | 完整源码包：后端（Spring Boot）+ 前端源码 + 数据库迁移 + 测试 + 运维脚本 + 文档，Windows 友好 | 1.3 MB | 甲方开发/运维（Windows） |
-| carbonbal-1.0.2.tar.gz | 与 zip 内容相同，保留文件权限与中文文件名，Linux 首选 | 1.1 MB | 甲方开发/运维（Linux） |
+| carbonbal-1.0.3.zip | 完整源码包：后端（Spring Boot）+ 前端源码 + 数据库迁移 + 测试 + 运维脚本 + 文档，Windows 友好 | 3.6 MB | 甲方开发/运维（Windows） |
+| carbonbal-1.0.3.tar.gz | 与 zip 内容相同，保留文件权限与中文文件名，Linux 首选 | 3.2 MB | 甲方开发/运维（Linux） |
 | DELIVERY.md | 本文件：部署两条路径、数据库说明、校验方式 | < 10 KB | 甲方开发/运维 |
 | SHA256SUMS | 上面各文件的 SHA-256（sha256sum 格式） | < 10 KB | 甲方用于完整性校验 |
 
-源码包顶层目录：`carbonbal-1.0.2/`，内含 `README.md`（部署与账号说明）、`carbonbal-web/`（前端源码，已与后端静态产物一致）、`platform/`（后端、迁移、部署脚本）。
+源码包顶层目录：`carbonbal-1.0.3/`，内含 `README.md`（部署与账号说明）、`carbonbal-web/`（前端源码，已与后端静态产物一致）、`platform/`（后端、迁移、部署脚本）。
 
 ## 2. 部署路径 A：Docker（推荐）
 
 前置：Docker Desktop / Docker Engine 20.10+、docker compose v2。
 
 ```bash
-tar -xzf carbonbal-1.0.2.tar.gz
-cd carbonbal-1.0.2/platform
+tar -xzf carbonbal-1.0.3.tar.gz
+cd carbonbal-1.0.3/platform
 bash deploy/gen-secret.sh .env.production         # 生成 JWT_SECRET 并写入 .env.production（已存在则不覆盖）
 # 编辑 .env.production，补一行：DB_PASSWORD=你的MySQL强密码
 docker compose -f deploy/docker-compose.yml up -d --build
@@ -46,8 +46,8 @@ curl http://localhost:8088/api/health        # 期望 {"status":"UP",...}
 前置：JDK 17、MySQL 8.0.28+（建库 carbonbal，字符集 utf8mb4）。
 
 ```bash
-tar -xzf carbonbal-1.0.2.tar.gz
-cd carbonbal-1.0.2/platform/backend
+tar -xzf carbonbal-1.0.3.tar.gz
+cd carbonbal-1.0.3/platform/backend
 mvn clean package -DskipTests
 ```
 
@@ -76,7 +76,7 @@ java -jar target/carbonbal.jar --spring.profiles.active=prod
 
 ## 4. 数据库说明
 
-- **表结构**：由 38 个 Flyway 迁移（最高版本 V120）在应用首次启动时自动创建/升级。**不需要手工建表**，也不要在库里手工改表结构——下次启动 Flyway 校验会失败。
+- **表结构**：由 47 个 Flyway 迁移（最高版本 V129）在应用首次启动时自动创建/升级。**不需要手工建表**，也不要在库里手工改表结构——下次启动 Flyway 校验会失败。
 - **演示数据**：由 Seeder 生成（配置项 `SEED_ENABLED`，默认 true）。演示结束建议设为 `SEED_ENABLED=false`；Seeder 本身幂等，重复启动不会重复插入。
 - **只交表结构 + 演示数据**：包含 0 行本机历史业务数据。
 - **密码注入**：数据库密码只能通过 `DB_PASSWORD` 环境变量注入，配置文件里没有默认口令。未注入时应用启动失败属**预期的安全保护**，不是缺陷。
